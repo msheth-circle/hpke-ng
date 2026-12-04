@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- **New: `MlKem1024P384` KEM** (`pq` feature), the `MLKEM1024-P384` hybrid of draft-irtf-cfrg-concrete-hybrid-kems §4.3, registered for HPKE as KEM ID `0x0051` by draft-ietf-hpke-pq §4 (`Npk = Nenc = 1665`, `Nsk = 32`, `Nsecret = 32`). It reuses the crate's `MlKem1024` and `P384` code; only the SHAKE256 seed expansion, the concatenated wire formats and the SHA3-256 C2PRI combiner are new. The private key caches both expanded component keys and the recipient's P-384 point, so `decap` performs one P-384 scalar multiplication. `MlKemSharedSecret` is its shared-secret type.
+- **New: PQ known-answer tests** (`tests/kat_hpke_pq.rs`): the draft-ietf-hpke-pq-05 Appendix A vectors for every PQ suite this crate implements (ML-KEM-768, ML-KEM-1024, X-Wing, MLKEM1024-P384), and the ten draft-irtf-cfrg-concrete-hybrid-kems-04 Appendix B.3 vectors for MLKEM1024-P384. Both run through the public API with a fixed-output RNG, which also pins the order in which `encap` consumes randomness.
+- `MLKEM1024-P384` added to the `rust-hpke` differential tests (both directions, plus `DeriveKeyPair` agreement), the roundtrip and negative matrices, the KEM benches and the parser and `DeriveKeyPair` fuzz targets.
+- Dependencies: `sha3` 0.12 returns as an optional dependency of the `pq` feature, for the combiner. `sha3` and `shake` now enable their `zeroize` features, so hash states that absorb seeds and shared secrets are scrubbed on drop. Dev-dependency `hpke` (`rust-hpke`) 0.14 → 0.15.2, which moves the locked `x-wing` from 0.1.0 to 0.1.1.
+
 ## [0.2.0] - 2026-07-28
 
 - **Breaking: post-quantum `DeriveKeyPair` now follows draft-ietf-hpke-pq.** The PQ KEMs were implementing the superseded draft-connolly conventions: ML-KEM took the IKM verbatim as the 64-byte `(d, z)` seed (and rejected any other length), and X-Wing used a bare `SHAKE256(ikm, 32)`. draft-ietf-hpke-pq §3.2/§4.2 instead derive the seed with `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)` — the one-stage-KDF construction from draft-ietf-hpke-hpke §4, which mixes in `"HPKE-v1"`, the KEM `suite_id`, the length-prefixed label, and `I2OSP(L, 2)`. Consequences: `derive_key_pair` on `MlKem768`, `MlKem1024` and `XWingDraft06` returns **different key pairs than 0.1.x for the same IKM**, and any IKM length is now accepted. Generated and wire-loaded keys are unaffected, as are all wire formats and the key schedule; only IKM-derived keys change. `HpkeError::InvalidKeyMaterial` becomes unreachable as a result, and is removed below.

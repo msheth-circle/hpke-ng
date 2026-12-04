@@ -61,7 +61,7 @@ The design takes one position on each: no provider abstraction, no owned RNG, ty
 | Component | Variants |
 |-----------|----------|
 | KEMs      | `DhKemX25519HkdfSha256`, `DhKemX448HkdfSha512`, `DhKemP256HkdfSha256`, `DhKemP384HkdfSha384`, `DhKemP521HkdfSha512`, `DhKemK256HkdfSha256` |
-| KEMs (post-quantum, `pq` feature) | `XWingDraft06`, `MlKem768`, `MlKem1024` — registered by [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), not RFC 9180 |
+| KEMs (post-quantum, `pq` feature) | `XWingDraft06`, `MlKem768`, `MlKem1024`, `MlKem1024P384` — registered by [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), not RFC 9180 |
 | KDFs      | `HkdfSha256`, `HkdfSha384`, `HkdfSha512` |
 | AEADs     | `Aes128Gcm`, `Aes256Gcm`, `ChaCha20Poly1305`, `ExportOnly` |
 | Modes     | Base, Psk, Auth, AuthPsk |
@@ -132,7 +132,7 @@ Build with `RUSTFLAGS="-C target-cpu=native"` to pick up AES-NI / SHA-NI where a
 cargo bench --features comparative --bench comparative
 ```
 
-This loads both `hpke-rs` (with its `experimental` feature, so the post-quantum KEM stubs are wired up) and `rust-hpke` 0.14 (whose X-Wing support the comparison needs) as dev-dependencies, and emits side-by-side criterion results for every supported ciphersuite. KEM-op rows for `hpke-rs` and `rust-hpke` carry a `_via_setup_*` suffix: neither library exposes raw `encap` / `decap` separable from setup, so those rows are *not* apples-to-apples with `hpke-ng`'s bare-operation rows.
+This loads both `hpke-rs` (with its `experimental` feature, so the post-quantum KEM stubs are wired up) and `rust-hpke` 0.15 (whose X-Wing support the comparison needs) as dev-dependencies, and emits side-by-side criterion results for every supported ciphersuite. KEM-op rows for `hpke-rs` and `rust-hpke` carry a `_via_setup_*` suffix: neither library exposes raw `encap` / `decap` separable from setup, so those rows are *not* apples-to-apples with `hpke-ng`'s bare-operation rows.
 
 ## Security posture
 
@@ -153,6 +153,7 @@ This crate composes RustCrypto primitives. Constant-time properties are inherite
 | ChaCha20-Poly1305 | CT by construction. |
 | AES-128-GCM, AES-256-GCM | **CT only with hardware AES-NI/PCLMULQDQ.** Prefer `ChaCha20Poly1305` on platforms without these instructions. |
 | ML-KEM, X-Wing | CT per upstream documentation; both crates are pre-1.0. |
+| MLKEM1024-P384 | Its ML-KEM-1024 and P-384 parts as in the rows above; the SHAKE256 seed expansion and SHA3-256 combiner have no secret-dependent branches. |
 
 ## Zeroization
 
@@ -164,7 +165,7 @@ Everything this crate controls is scrubbed: private keys, shared secrets, PRKs, 
 
 ```bash
 cargo test                                                        # library, roundtrip, negative matrix
-cargo test --features pq                                          # + post-quantum, X-Wing KAT, rust-hpke differential
+cargo test --features pq                                          # + post-quantum, PQ draft KATs, rust-hpke differential
 cargo test --features pq,hazmat-kat-internals                     # + RFC 9180 KAT
 cargo test --features pq,hazmat-kat-internals --test compile_fail # + compile-time invariant tests
 cargo test --features pq,hazmat-differential,hazmat-kat-internals # + differential vs hpke-rs
@@ -178,10 +179,10 @@ This rewrites the fixtures unconditionally and should not be used as the normal 
 
 Coverage includes:
 
-- **Roundtrip matrix** — 57 macro-generated tests across every ciphersuite × mode combination.
-- **Negative matrix** — 19 tests asserting that each transcript input actually binds (`info`, `aad`, PSK, PSK ID, sender public key), that tampered, truncated and replayed ciphertexts are refused, and that a failed `open` leaves the sequence counter untouched.
-- **Known-answer tests** — the RFC 9180 vectors for X25519, X448, P-256, P-521 and secp256k1, plus the official X-Wing draft vectors.
-- **Cross-implementation differential** — against `hpke-rs` (X25519, P-256, secp256k1) and against `rust-hpke` (P-384, P-521, ML-KEM-768, ML-KEM-1024, X-Wing, with X25519/P-256 as controls). Between the two, every supported ciphersuite is checked against either published vectors or an independent implementation.
+- **Roundtrip matrix** — 62 macro-generated tests across every ciphersuite × mode combination.
+- **Negative matrix** — 21 tests asserting that each transcript input actually binds (`info`, `aad`, PSK, PSK ID, sender public key), that tampered, truncated and replayed ciphertexts are refused, and that a failed `open` leaves the sequence counter untouched.
+- **Known-answer tests** — the RFC 9180 vectors for X25519, X448, P-256, P-521 and secp256k1; the official X-Wing draft vectors; the draft-ietf-hpke-pq vectors for ML-KEM-768, ML-KEM-1024, X-Wing and MLKEM1024-P384; and the draft-irtf-cfrg-concrete-hybrid-kems vectors for MLKEM1024-P384.
+- **Cross-implementation differential** — against `hpke-rs` (X25519, P-256, secp256k1) and against `rust-hpke` (P-384, P-521, ML-KEM-768, ML-KEM-1024, X-Wing, MLKEM1024-P384, with X25519/P-256 as controls). Between the two, every supported ciphersuite is checked against either published vectors or an independent implementation.
 - **Compile-fail tests** — locking in the type-system invariants: `Context` is non-cloneable, `ExportOnly` cannot seal, PQ KEMs cannot authenticate, each key-schedule path rejects the wrong mode tag, and external crates cannot implement the sealed supertrait.
 - **Unit tests** — including direct verification of the RFC 9180 §5.2 nonce derivation formula (`nonce = base_nonce XOR I2OSP(seq, Nn)`) at sequence-number boundaries.
 - **Fuzzing** — five `cargo-fuzz` targets over the parsers, `DeriveKeyPair`, the key schedule, and `open`; panics are treated as bugs.

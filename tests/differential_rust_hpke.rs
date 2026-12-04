@@ -2,9 +2,10 @@
 //!
 //! `tests/differential.rs` compares against `hpke-rs`, whose RustCrypto backend
 //! supports only X25519, P-256 and secp256k1. This file covers the KEMs that
-//! had no independent validation at all — P-384, ML-KEM-768, ML-KEM-1024 and
-//! X-Wing — plus X25519 and P-256 as controls proving the harness itself is
-//! sound, and P-521 which previously had KAT coverage but no cross-check.
+//! had no independent validation at all — P-384, ML-KEM-768, ML-KEM-1024,
+//! X-Wing and MLKEM1024-P384 — plus X25519 and P-256 as controls proving the
+//! harness itself is sound, and P-521 which previously had KAT coverage but no
+//! cross-check.
 //!
 //! Unlike the `hpke-rs` harness this needs no `hazmat-` feature: it drives both
 //! libraries entirely through their public APIs. Each suite runs both
@@ -183,8 +184,9 @@ diff_rh!(
 	0x0000_4444
 );
 
-// Post-quantum KEMs: no published RFC 9180 vectors exist, and `hpke-rs`'s
-// RustCrypto backend has no PQ support, so this is their only cross-check.
+// Post-quantum KEMs: RFC 9180 has no vectors for them (`tests/kat_hpke_pq.rs`
+// checks the draft-ietf-hpke-pq ones), and `hpke-rs`'s RustCrypto backend has
+// no PQ support, so this is their only cross-implementation check.
 #[cfg(feature = "pq")]
 mod pq {
 	use super::*;
@@ -219,6 +221,16 @@ mod pq {
 		hpke::aead::ChaCha20Poly1305,
 		0x0000_7777
 	);
+	diff_rh!(
+		rh_mlkem1024p384_sha384_aes256,
+		ng::MlKem1024P384,
+		ng::HkdfSha384,
+		ng::Aes256Gcm,
+		hpke::kem::MlKem1024P384,
+		hpke::kdf::HkdfSha384,
+		hpke::aead::AesGcm256,
+		0x0000_8888
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -229,11 +241,11 @@ mod pq {
 // fixes it for ML-KEM and the hybrids via
 // `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)`.
 //
-// The PQ rows are the only check that hpke-ng's `LabeledDerive` byte layout
-// (draft-ietf-hpke-hpke §4: `ikm || "HPKE-v1" || suite_id ||
-// lengthPrefixed(label) || I2OSP(L, 2) || context`) is right — no published
-// DeriveKeyPair vectors exist for these KEMs, so agreement with an independent
-// implementation is the available oracle. `tests/kat_xwing.rs` pins the X-Wing
+// The PQ rows check hpke-ng's `LabeledDerive` byte layout (draft-ietf-hpke-hpke
+// §4: `ikm || "HPKE-v1" || suite_id || lengthPrefixed(label) || I2OSP(L, 2) ||
+// context`) against an independent implementation over random IKM.
+// `tests/kat_hpke_pq.rs` checks it against the one `ikmR` per KEM in the
+// draft-ietf-hpke-pq vectors, and `tests/kat_xwing.rs` pins the X-Wing
 // primitive itself against the draft's own vectors.
 // ---------------------------------------------------------------------------
 
@@ -306,5 +318,11 @@ mod pq_dkp {
 		ng::XWingDraft06,
 		hpke::kem::XWing,
 		0x0011_1111
+	);
+	diff_rh_derive_key_pair!(
+		rh_dkp_mlkem1024p384,
+		ng::MlKem1024P384,
+		hpke::kem::MlKem1024P384,
+		0x0012_2222
 	);
 }

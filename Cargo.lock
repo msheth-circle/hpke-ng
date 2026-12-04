@@ -940,13 +940,14 @@ dependencies = [
 
 [[package]]
 name = "hpke"
-version = "0.14.0"
+version = "0.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd5130e119706b4d8c2180da6126f7e60b6c38c2d340d539219f57051f0a7af7"
+checksum = "34d620bb85b79e01a3447fa82ac496a7b8e1c4e63d961c18593f0a80f2f4741b"
 dependencies = [
  "aead 0.6.1",
  "aes-gcm 0.11.0",
  "chacha20poly1305 0.11.0",
+ "curve25519-dalek 5.0.0",
  "hkdf 0.13.0",
  "hybrid-array",
  "ml-kem",
@@ -994,6 +995,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sha3 0.12.0",
  "shake",
  "subtle",
  "trybuild",
@@ -2373,9 +2375,9 @@ dependencies = [
 
 [[package]]
 name = "x-wing"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b51507b887016c3925c84591108dadb8c099f776eb04fec6a60ae3519fee856f"
+checksum = "01576e56599d01d75c5efcd5b30fa5de29e776f5a225e43fbf8c92c7302d4c8b"
 dependencies = [
  "kem",
  "ml-kem",
