@@ -169,6 +169,12 @@ mod pq_base {
 		HkdfSha384,
 		Aes256Gcm
 	);
+	negative_base!(
+		neg_mlkem768p384_sha256_aes256_base,
+		MlKem768P384,
+		HkdfSha256,
+		Aes256Gcm
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +254,12 @@ mod pq_psk {
 		MlKem1024P384,
 		HkdfSha384,
 		Aes256Gcm
+	);
+	negative_psk!(
+		neg_mlkem768p384_sha256_chacha20_psk,
+		MlKem768P384,
+		HkdfSha256,
+		ChaCha20Poly1305
 	);
 }
 

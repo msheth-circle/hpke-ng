@@ -7,8 +7,8 @@ use libfuzzer_sys::fuzz_target;
 
 use hpke_ng::{
 	DhKemK256HkdfSha256, DhKemP256HkdfSha256, DhKemP384HkdfSha384, DhKemP521HkdfSha512,
-	DhKemX448HkdfSha512, DhKemX25519HkdfSha256, Kem, MlKem768, MlKem1024, MlKem1024P384,
-	XWingDraft06,
+	DhKemX448HkdfSha512, DhKemX25519HkdfSha256, Kem, MlKem768, MlKem768P384, MlKem1024,
+	MlKem1024P384, XWingDraft06,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -22,4 +22,5 @@ fuzz_target!(|data: &[u8]| {
 	let _ = <MlKem768 as Kem>::pk_from_bytes(data);
 	let _ = <MlKem1024 as Kem>::pk_from_bytes(data);
 	let _ = <MlKem1024P384 as Kem>::pk_from_bytes(data);
+	let _ = <MlKem768P384 as Kem>::pk_from_bytes(data);
 });

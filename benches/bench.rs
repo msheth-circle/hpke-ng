@@ -242,36 +242,48 @@ fn bench_kem_mlkem1024(c: &mut Criterion) {
 	g.finish();
 }
 
+/// KEM operations for one KEM, under the group `kem/<name>`. Used for the
+/// ML-KEM + P-384 hybrids, so the two parameter sets run identical code.
 #[cfg(feature = "pq")]
-fn bench_kem_mlkem1024p384(c: &mut Criterion) {
-	let mut g = c.benchmark_group("kem/mlkem1024p384");
+fn bench_kem_ops<K: Kem>(c: &mut Criterion, name: &str) {
+	let mut g = c.benchmark_group(format!("kem/{name}"));
 	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
 
 	g.bench_function("hpke_ng/generate", |b| {
-		b.iter(|| MlKem1024P384::generate(&mut prng).unwrap())
+		b.iter(|| K::generate(&mut prng).unwrap())
 	});
 
 	let ikm = [0x99u8; 64];
 	g.bench_function("hpke_ng/derive_key_pair", |b| {
-		b.iter(|| MlKem1024P384::derive_key_pair(black_box(&ikm)).unwrap())
+		b.iter(|| K::derive_key_pair(black_box(&ikm)).unwrap())
 	});
 
 	{
-		let (_, pk) = MlKem1024P384::generate(&mut prng).unwrap();
+		let (_, pk) = K::generate(&mut prng).unwrap();
 		g.bench_function("hpke_ng/encap", |b| {
-			b.iter(|| MlKem1024P384::encap(&mut prng, black_box(&pk)).unwrap())
+			b.iter(|| K::encap(&mut prng, black_box(&pk)).unwrap())
 		});
 	}
 
 	{
-		let (sk, pk) = MlKem1024P384::generate(&mut prng).unwrap();
-		let (_, enc) = MlKem1024P384::encap(&mut prng, &pk).unwrap();
+		let (sk, pk) = K::generate(&mut prng).unwrap();
+		let (_, enc) = K::encap(&mut prng, &pk).unwrap();
 		g.bench_function("hpke_ng/decap", |b| {
-			b.iter(|| MlKem1024P384::decap(black_box(&enc), &sk).unwrap())
+			b.iter(|| K::decap(black_box(&enc), &sk).unwrap())
 		});
 	}
 
 	g.finish();
+}
+
+#[cfg(feature = "pq")]
+fn bench_kem_mlkem1024p384(c: &mut Criterion) {
+	bench_kem_ops::<MlKem1024P384>(c, "mlkem1024p384");
+}
+
+#[cfg(feature = "pq")]
+fn bench_kem_mlkem768p384(c: &mut Criterion) {
+	bench_kem_ops::<MlKem768P384>(c, "mlkem768p384");
 }
 
 // =============================================================================
@@ -425,24 +437,35 @@ fn bench_setup_mlkem1024_chacha(c: &mut Criterion) {
 	g.finish();
 }
 
+/// `setup_sender_base` / `setup_receiver_base` for one ciphersuite, under
+/// the groups `<name>/setup_*_base`.
+#[cfg(feature = "pq")]
+fn bench_setup_suite<K: Kem, F: Kdf, A: Aead>(c: &mut Criterion, name: &str) {
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+	let (sk, pk) = K::generate(&mut prng).unwrap();
+	let (enc, _) = Hpke::<K, F, A>::setup_sender_base(&mut prng, &pk, b"info").unwrap();
+
+	let mut g = c.benchmark_group(format!("{name}/setup_sender_base"));
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Hpke::<K, F, A>::setup_sender_base(&mut prng, black_box(&pk), b"info").unwrap())
+	});
+	g.finish();
+
+	let mut g = c.benchmark_group(format!("{name}/setup_receiver_base"));
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Hpke::<K, F, A>::setup_receiver_base(black_box(&enc), &sk, b"info").unwrap())
+	});
+	g.finish();
+}
+
 #[cfg(feature = "pq")]
 fn bench_setup_mlkem1024p384_aes256(c: &mut Criterion) {
-	type Suite = Hpke<MlKem1024P384, HkdfSha384, Aes256Gcm>;
-	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
-	let (sk, pk) = MlKem1024P384::generate(&mut prng).unwrap();
-	let (enc, _) = Suite::setup_sender_base(&mut prng, &pk, b"info").unwrap();
+	bench_setup_suite::<MlKem1024P384, HkdfSha384, Aes256Gcm>(c, "mlkem1024p384_aes256");
+}
 
-	let mut g = c.benchmark_group("mlkem1024p384_aes256/setup_sender_base");
-	g.bench_function("hpke_ng", |b| {
-		b.iter(|| Suite::setup_sender_base(&mut prng, black_box(&pk), b"info").unwrap())
-	});
-	g.finish();
-
-	let mut g = c.benchmark_group("mlkem1024p384_aes256/setup_receiver_base");
-	g.bench_function("hpke_ng", |b| {
-		b.iter(|| Suite::setup_receiver_base(black_box(&enc), &sk, b"info").unwrap())
-	});
-	g.finish();
+#[cfg(feature = "pq")]
+fn bench_setup_mlkem768p384_aes256(c: &mut Criterion) {
+	bench_setup_suite::<MlKem768P384, HkdfSha256, Aes256Gcm>(c, "mlkem768p384_aes256");
 }
 
 // =============================================================================
@@ -670,6 +693,7 @@ criterion_group! {
 		bench_kem_mlkem768,
 		bench_kem_mlkem1024,
 		bench_kem_mlkem1024p384,
+		bench_kem_mlkem768p384,
 		bench_setup_x25519_chacha,
 		bench_setup_x25519_aes128,
 		bench_setup_x25519_aes256,
@@ -680,6 +704,7 @@ criterion_group! {
 		bench_setup_mlkem768_chacha,
 		bench_setup_mlkem1024_chacha,
 		bench_setup_mlkem1024p384_aes256,
+		bench_setup_mlkem768p384_aes256,
 		bench_seal_x25519_chacha_payload_sweep,
 		bench_seal_x25519_aes128_payload_sweep,
 		bench_open_x25519_chacha_payload_sweep,
