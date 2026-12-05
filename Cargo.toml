@@ -32,6 +32,9 @@ p256             = { version = "0.14", default-features = false, features = ["ar
 p384             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 p521             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 k256             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
+# Not used directly: its `std` feature gives the curve crates' base-point
+# tables their lazy initialization (see the `std` feature below).
+primeorder       = { version = "0.14", default-features = false, optional = true }
 ml-kem           = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
 x-wing           = { version = "0.1.0", default-features = false, features = ["zeroize"], optional = true }
 
@@ -41,15 +44,19 @@ default = ["std"]
 # error types implement `core::error::Error` unconditionally.
 #
 # The curve crates' precomputed base-point tables speed up every fixed-base
-# scalar multiplication (key generation, the ephemeral key in `encap`). They
-# are initialized lazily, which needs `std` (or `critical-section`), so they
-# are enabled here and no_std builds keep the table-free path.
+# scalar multiplication (key generation, the ephemeral key in `encap`). The
+# tables live in `primeorder` (shared by p256, p384, p521 and k256) and are
+# initialized lazily, which needs `primeorder/std` (or `critical-section`).
+# Enabling `primeorder/std` directly, not `p*/std`, keeps `getrandom` out of
+# the graph, so std builds still work on targets such as
+# wasm32-unknown-unknown. no_std builds keep the table-free path.
 std     = [
 	"subtle/std",
-	"p256/std", "p256/precomputed-tables",
-	"p384/std", "p384/precomputed-tables",
-	"p521/std", "p521/precomputed-tables",
-	"k256/std", "k256/precomputed-tables",
+	"dep:primeorder", "primeorder/std",
+	"p256/precomputed-tables",
+	"p384/precomputed-tables",
+	"p521/precomputed-tables",
+	"k256/precomputed-tables",
 ]
 pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
 comparative = ["pq"]
