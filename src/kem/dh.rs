@@ -340,7 +340,7 @@ macro_rules! nist_curve {
 		#[doc = concat!("Public key wrapper for `", $display, "` (decoded key + cached SEC1 bytes).")]
 		#[derive(Clone, Debug)]
 		pub struct $pk_wrap {
-			pk: $cn::PublicKey,
+			pub(crate) pk: $cn::PublicKey,
 			encoded: Vec<u8>,
 		}
 
@@ -357,7 +357,7 @@ macro_rules! nist_curve {
 		}
 
 		#[doc = concat!("Private key wrapper for `", $display, "`; the inner `SecretKey` zeroizes on drop.")]
-		pub struct $sk_wrap($cn::SecretKey);
+		pub struct $sk_wrap(pub(crate) $cn::SecretKey);
 
 		impl Zeroize for $sk_wrap {
 			fn zeroize(&mut self) {

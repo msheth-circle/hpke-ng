@@ -328,3 +328,56 @@ fn mlkem1024_p384_backends_interoperate() {
 fn mlkem768_p384_backends_interoperate() {
 	cross_backend::<MlKem768P384, MlKem768P384AwsLc>(0x0768);
 }
+
+/// A P-384 point whose product with the scalar of the hybrid seed
+/// [0x01; 32] has x-coordinate zero: d^-1 * (0, sqrt(b)).
+const ZERO_X_POINT: &str = "04f3cfc5daff161db218441fa75575812a50eac9852ba6349c3c45a52ebcfc8486\
+	d538b05ac926fe795f956310e5a0eac7cf1959f4f4b328393cc533a95ea23e4938d438d43aa943ab10bc3cb5fc\
+	e858c5063740d507f8d217fdd5fb36743c7037";
+
+/// Decapsulates an MLKEM1024-P384 ciphertext whose P-384 shared point has
+/// x-coordinate zero. `ElementToSharedSecret` has no zero check (unlike
+/// DHKEM), so `decap` must succeed with `ss_T` = 48 zero bytes, and the
+/// result must match the combiner computed here from the components.
+fn zero_x_decap<K: Kem>() -> Vec<u8> {
+	use sha3::Digest;
+
+	// `generate` draws exactly the 32-byte hybrid seed.
+	let mut rng = SeedRng(&[0x01; 32]);
+	let (sk, pk) = K::generate(&mut rng).expect("key pair from seed");
+	rng.assert_drained("generate");
+	let (ek_pq, ek_t) = pk.as_ref().split_at(<MlKem1024 as Kem>::PUBLIC_KEY_LEN);
+
+	// Any valid ML-KEM-1024 ciphertext for this key.
+	let pq_pk = MlKem1024::pk_from_bytes(ek_pq).expect("ek_PQ");
+	let mut rng = SeedRng(&[0x07; 32]);
+	let (ss_pq, ct_pq) = MlKem1024::encap(&mut rng, &pq_pk).expect("ML-KEM encap");
+	let ct_t = hex_decode(ZERO_X_POINT);
+	let enc = K::enc_from_bytes(&[ct_pq.as_ref(), &ct_t].concat()).expect("enc");
+
+	let ss = K::decap(&enc, &sk).expect("decap must accept a zero x-coordinate");
+
+	let mut h = sha3::Sha3_256::new();
+	sha3::Digest::update(&mut h, ss_pq.as_ref());
+	sha3::Digest::update(&mut h, [0u8; 48]);
+	sha3::Digest::update(&mut h, &ct_t);
+	sha3::Digest::update(&mut h, ek_t);
+	sha3::Digest::update(&mut h, b"MLKEM1024-P384");
+	assert_eq!(ss.as_ref(), h.finalize().as_slice(), "zero-x ss mismatch");
+	ss.as_ref().to_vec()
+}
+
+#[test]
+fn mlkem1024_p384_accepts_zero_x_coordinate() {
+	zero_x_decap::<MlKem1024P384>();
+}
+
+/// Both backends return the same result for the zero-x ciphertext.
+#[cfg(feature = "aws-lc")]
+#[test]
+fn mlkem1024_p384_backends_agree_on_zero_x_coordinate() {
+	assert_eq!(
+		zero_x_decap::<MlKem1024P384>(),
+		zero_x_decap::<MlKem1024P384AwsLc>(),
+	);
+}

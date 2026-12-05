@@ -616,7 +616,9 @@ const MLKEM768_P384_KEM_ID: u16 = 0xFF51;
 /// backend produces the same bytes on the wire.
 trait P384Backend {
 	/// A private scalar, held in the form that makes ECDH with it fast.
-	/// `zeroize` must make the scalar unusable.
+	/// `zeroize` scrubs the scalar: the `RustCrypto` backend replaces it with
+	/// the scalar 1, and the aws-lc backend frees it, after which `dh` and
+	/// `public_point*` return `None`.
 	type Scalar: Zeroize;
 	/// A validated public point, held in the form that makes ECDH with it
 	/// fast.
@@ -643,6 +645,10 @@ trait P384Backend {
 	fn parse_point(bytes: &[u8]) -> Option<Self::Point>;
 
 	/// `ElementToSharedSecret(Exp(pk, sk))`: the 48-byte x-coordinate.
+	///
+	/// The nominal-group definition has no check on the result, so an
+	/// all-zero x-coordinate is a valid output here; only DHKEM rejects it
+	/// (RFC 9180 §7.1.4). Every backend must agree on this.
 	fn dh(sk: &Self::Scalar, pk: &Self::Point) -> Option<Zeroizing<[u8; P384_NSS]>>;
 }
 
@@ -671,9 +677,11 @@ impl P384Backend for RustCryptoP384 {
 	}
 
 	fn dh(sk: &Self::Scalar, pk: &Self::Point) -> Option<Zeroizing<[u8; P384_NSS]>> {
-		let shared = Zeroizing::new(P384::dh(sk, pk).ok()?);
+		// Not `P384::dh`: that is the DHKEM primitive, which rejects an
+		// all-zero shared secret. `SharedSecret` zeroizes itself on drop.
+		let shared = p384::ecdh::diffie_hellman(sk.0.to_nonzero_scalar(), pk.pk.as_affine());
 		let mut out = Zeroizing::new([0u8; P384_NSS]);
-		out.copy_from_slice(shared.get(..P384_NSS)?);
+		out.copy_from_slice(shared.raw_secret_bytes().get(..P384_NSS)?);
 		Some(out)
 	}
 }
@@ -1444,10 +1452,54 @@ mod tests {
 				let mut off_curve = bytes;
 				off_curve[96] ^= 1;
 				assert!(B::parse_point(&off_curve).is_none());
+
+				// `zeroize` scrubs the scalar: it no longer gives its point.
+				let mut sk = B::random_scalar(&below).unwrap();
+				let before = B::public_point_bytes(&sk).unwrap();
+				sk.zeroize();
+				assert_ne!(B::public_point_bytes(&sk), Some(before));
+
+				// An all-zero x-coordinate is a valid `ElementToSharedSecret`
+				// output. `ZERO_X_POINT` is d^-1 * (0, sqrt(b)) for the P-384
+				// scalar d of the hybrid seed [0x01; 32].
+				let (_, seed_t) = ml_kem_p384_expand_seed(&[0x01; 32]);
+				let d = B::random_scalar(&seed_t).unwrap();
+				let point = B::parse_point(&hex::decode(ZERO_X_POINT).unwrap()).unwrap();
+				assert_eq!(*B::dh(&d, &point).unwrap(), [0u8; P384_NSS]);
 			}
 		};
 	}
 	p384_backend_test!(p384_backend_rust_crypto, RustCryptoP384);
 	#[cfg(feature = "aws-lc")]
 	p384_backend_test!(p384_backend_aws_lc, AwsLcP384);
+
+	/// A P-384 point whose product with the scalar of the hybrid seed
+	/// [0x01; 32] has x-coordinate zero.
+	const ZERO_X_POINT: &str = "04f3cfc5daff161db218441fa75575812a50eac9852ba6349c3c45a52ebcfc8486\
+		d538b05ac926fe795f956310e5a0eac7cf1959f4f4b328393cc533a95ea23e4938d438d43aa943ab10bc3cb5fc\
+		e858c5063740d507f8d217fdd5fb36743c7037";
+
+	/// DHKEM(P-384) still rejects the all-zero shared secret
+	/// (RFC 9180 §7.1.4) that the hybrids accept.
+	#[test]
+	fn p384_dhkem_still_rejects_zero_x() {
+		let (_, seed_t) = ml_kem_p384_expand_seed(&[0x01; 32]);
+		let d = P384::sk_from_bytes(&seed_t[..]).unwrap();
+		let point = P384::pk_from_bytes(&hex::decode(ZERO_X_POINT).unwrap()).unwrap();
+		assert!(matches!(P384::dh(&d, &point), Err(HpkeError::EncapError)));
+	}
+
+	/// After `zeroize`, the aws-lc scalar is freed and every operation with
+	/// it fails. This is checked at the backend level because
+	/// `zeroize_disables_decap_test` already fails on the ML-KEM half.
+	#[cfg(feature = "aws-lc")]
+	#[test]
+	fn p384_backend_aws_lc_zeroize_disables_dh() {
+		let mut sk = AwsLcP384::random_scalar(&[0x11; P384_NSEED]).unwrap();
+		let (point, _) = AwsLcP384::public_point(&sk).unwrap();
+		assert!(AwsLcP384::dh(&sk, &point).is_some());
+		sk.zeroize();
+		assert!(AwsLcP384::dh(&sk, &point).is_none());
+		assert!(AwsLcP384::public_point_bytes(&sk).is_none());
+	}
 }
