@@ -63,6 +63,7 @@ The design takes one position on each: no provider abstraction, no owned RNG, ty
 | KEMs      | `DhKemX25519HkdfSha256`, `DhKemX448HkdfSha512`, `DhKemP256HkdfSha256`, `DhKemP384HkdfSha384`, `DhKemP521HkdfSha512`, `DhKemK256HkdfSha256` |
 | KEMs (post-quantum, `pq` feature) | `XWingDraft06`, `MlKem768`, `MlKem1024`, `MlKem1024P384` — registered by [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/), not RFC 9180 |
 | KEMs (non-standard, `pq` feature) | `MlKem768P384` — the `MLKEM1024-P384` construction with ML-KEM-768. No IETF document defines it; its KEM ID `0xFF51` is an unregistered placeholder that may change. |
+| KEMs (`aws-lc` feature) | `MlKem1024P384AwsLc`, `MlKem768P384AwsLc` — the same two hybrids, KEM IDs and wire bytes, with P-384 on [aws-lc-rs](https://crates.io/crates/aws-lc-rs) instead of RustCrypto `p384`. ML-KEM stays on RustCrypto `ml-kem`. Both backends can be used in one build. |
 | KDFs      | `HkdfSha256`, `HkdfSha384`, `HkdfSha512` |
 | AEADs     | `Aes128Gcm`, `Aes256Gcm`, `ChaCha20Poly1305`, `ExportOnly` |
 | Modes     | Base, Psk, Auth, AuthPsk |
@@ -154,7 +155,7 @@ This crate composes RustCrypto primitives. Constant-time properties are inherite
 | ChaCha20-Poly1305 | CT by construction. |
 | AES-128-GCM, AES-256-GCM | **CT only with hardware AES-NI/PCLMULQDQ.** Prefer `ChaCha20Poly1305` on platforms without these instructions. |
 | ML-KEM, X-Wing | CT per upstream documentation; both crates are pre-1.0. |
-| MLKEM1024-P384, MLKEM768-P384 | Their ML-KEM and P-384 parts as in the rows above; the SHAKE256 seed expansion and SHA3-256 combiner have no secret-dependent branches. |
+| MLKEM1024-P384, MLKEM768-P384 | Their ML-KEM and P-384 parts as in the rows above (the `*AwsLc` variants: P-384 on AWS-LC, constant-time per upstream); the SHAKE256 seed expansion and SHA3-256 combiner have no secret-dependent branches. |
 
 ## Zeroization
 
@@ -170,6 +171,7 @@ cargo test --features pq                                          # + post-quant
 cargo test --features pq,hazmat-kat-internals                     # + RFC 9180 KAT
 cargo test --features pq,hazmat-kat-internals --test compile_fail # + compile-time invariant tests
 cargo test --features pq,hazmat-differential,hazmat-kat-internals # + differential vs hpke-rs
+cargo test --features pq,aws-lc                                   # + aws-lc-rs P-384 backend for the hybrids
 ```
 
 To regenerate the compile-fail `.stderr` fixtures after an intentional change (e.g. a toolchain bump), run:

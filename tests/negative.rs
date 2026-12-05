@@ -175,6 +175,20 @@ mod pq_base {
 		HkdfSha256,
 		Aes256Gcm
 	);
+	#[cfg(feature = "aws-lc")]
+	negative_base!(
+		neg_mlkem1024p384_awslc_sha384_aes256_base,
+		MlKem1024P384AwsLc,
+		HkdfSha384,
+		Aes256Gcm
+	);
+	#[cfg(feature = "aws-lc")]
+	negative_base!(
+		neg_mlkem768p384_awslc_sha256_aes256_base,
+		MlKem768P384AwsLc,
+		HkdfSha256,
+		Aes256Gcm
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +274,13 @@ mod pq_psk {
 		MlKem768P384,
 		HkdfSha256,
 		ChaCha20Poly1305
+	);
+	#[cfg(feature = "aws-lc")]
+	negative_psk!(
+		neg_mlkem1024p384_awslc_sha384_aes256_psk,
+		MlKem1024P384AwsLc,
+		HkdfSha384,
+		Aes256Gcm
 	);
 }
 

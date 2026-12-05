@@ -9,7 +9,7 @@
 //!
 //! Run with:
 //! ```
-//! RUSTFLAGS="-C target-cpu=native" cargo bench --bench bench [--features pq]
+//! RUSTFLAGS="-C target-cpu=native" cargo bench --bench bench [--features pq | pq,aws-lc]
 //! ```
 
 use std::hint::black_box;
@@ -468,6 +468,66 @@ fn bench_setup_mlkem768p384_aes256(c: &mut Criterion) {
 	bench_setup_suite::<MlKem768P384, HkdfSha256, Aes256Gcm>(c, "mlkem768p384_aes256");
 }
 
+/// Single-shot `seal_base` / `open_base` of a 64-byte payload for one
+/// ciphersuite, under the groups `<name>/seal_base` and `<name>/open_base`.
+#[cfg(feature = "pq")]
+fn bench_seal_open_suite<K: Kem, F: Kdf, A: SealingAead>(c: &mut Criterion, name: &str) {
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+	let (sk, pk) = K::generate(&mut prng).unwrap();
+	let pt = [0x55u8; 64];
+	let (enc, ct) = Hpke::<K, F, A>::seal_base(&mut prng, &pk, b"info", b"aad", &pt).unwrap();
+
+	let mut g = c.benchmark_group(format!("{name}/seal_base"));
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| {
+			Hpke::<K, F, A>::seal_base(&mut prng, black_box(&pk), b"info", b"aad", &pt).unwrap()
+		})
+	});
+	g.finish();
+
+	let mut g = c.benchmark_group(format!("{name}/open_base"));
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Hpke::<K, F, A>::open_base(black_box(&enc), &sk, b"info", b"aad", &ct).unwrap())
+	});
+	g.finish();
+}
+
+#[cfg(feature = "pq")]
+fn bench_seal_open_mlkem1024p384_aes256(c: &mut Criterion) {
+	bench_seal_open_suite::<MlKem1024P384, HkdfSha384, Aes256Gcm>(c, "mlkem1024p384_aes256");
+}
+
+// The same hybrids with P-384 on aws-lc-rs, under `<kem>_awslc` names so
+// that critcmp lines them up next to the RustCrypto rows.
+
+#[cfg(feature = "aws-lc")]
+fn bench_kem_mlkem1024p384_awslc(c: &mut Criterion) {
+	bench_kem_ops::<MlKem1024P384AwsLc>(c, "mlkem1024p384_awslc");
+}
+
+#[cfg(feature = "aws-lc")]
+fn bench_kem_mlkem768p384_awslc(c: &mut Criterion) {
+	bench_kem_ops::<MlKem768P384AwsLc>(c, "mlkem768p384_awslc");
+}
+
+#[cfg(feature = "aws-lc")]
+fn bench_setup_mlkem1024p384_awslc_aes256(c: &mut Criterion) {
+	bench_setup_suite::<MlKem1024P384AwsLc, HkdfSha384, Aes256Gcm>(c, "mlkem1024p384_awslc_aes256");
+}
+
+#[cfg(feature = "aws-lc")]
+fn bench_setup_mlkem768p384_awslc_aes256(c: &mut Criterion) {
+	bench_setup_suite::<MlKem768P384AwsLc, HkdfSha256, Aes256Gcm>(c, "mlkem768p384_awslc_aes256");
+}
+
+#[cfg(feature = "aws-lc")]
+fn bench_seal_open_mlkem1024p384_awslc_aes256(c: &mut Criterion) {
+	bench_seal_open_suite::<MlKem1024P384AwsLc, HkdfSha384, Aes256Gcm>(
+		c,
+		"mlkem1024p384_awslc_aes256",
+	);
+}
+
 // =============================================================================
 //  Single-shot seal sweeps
 // =============================================================================
@@ -705,6 +765,7 @@ criterion_group! {
 		bench_setup_mlkem1024_chacha,
 		bench_setup_mlkem1024p384_aes256,
 		bench_setup_mlkem768p384_aes256,
+		bench_seal_open_mlkem1024p384_aes256,
 		bench_seal_x25519_chacha_payload_sweep,
 		bench_seal_x25519_aes128_payload_sweep,
 		bench_open_x25519_chacha_payload_sweep,
@@ -715,5 +776,20 @@ criterion_group! {
 		bench_roundtrip,
 }
 
-#[cfg(feature = "pq")]
+#[cfg(feature = "aws-lc")]
+criterion_group! {
+	name = aws_lc_benches;
+	config = quick();
+	targets =
+		bench_kem_mlkem1024p384_awslc,
+		bench_kem_mlkem768p384_awslc,
+		bench_setup_mlkem1024p384_awslc_aes256,
+		bench_setup_mlkem768p384_awslc_aes256,
+		bench_seal_open_mlkem1024p384_awslc_aes256,
+}
+
+#[cfg(all(feature = "pq", not(feature = "aws-lc")))]
 criterion_main!(pq_benches);
+
+#[cfg(feature = "aws-lc")]
+criterion_main!(pq_benches, aws_lc_benches);

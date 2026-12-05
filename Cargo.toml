@@ -33,6 +33,7 @@ p384             = { version = "0.14", default-features = false, features = ["ar
 p521             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 k256             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 ml-kem           = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+aws-lc-rs        = { version = "1.19", default-features = false, features = ["aws-lc-sys"], optional = true }
 x-wing           = { version = "0.1.0", default-features = false, features = ["zeroize"], optional = true }
 
 [features]
@@ -52,6 +53,8 @@ std     = [
 	"k256/std", "k256/precomputed-tables",
 ]
 pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
+# P-384 for the ML-KEM + P-384 hybrids on aws-lc-rs, as the `*AwsLc` KEMs.
+aws-lc  = ["std", "pq", "dep:aws-lc-rs"]
 comparative = ["pq"]
 hazmat-differential  = []
 hazmat-kat-internals = []

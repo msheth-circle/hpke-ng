@@ -214,6 +214,8 @@ fn hpke_pq_draft_vectors() {
 			(0x0051, 0x0002, 0x0002) => {
 				saw_mlkem1024_p384 = true;
 				run_hpke_pq_vector::<MlKem1024P384, HkdfSha384, Aes256Gcm>(v);
+				#[cfg(feature = "aws-lc")]
+				run_hpke_pq_vector::<MlKem1024P384AwsLc, HkdfSha384, Aes256Gcm>(v);
 			}
 			// Controls: KEMs that already have an independent cross-check in
 			// `tests/differential_rust_hpke.rs`. If these fail, the harness is
@@ -255,7 +257,17 @@ struct HybridVector {
 
 #[test]
 fn mlkem1024_p384_concrete_hybrid_vectors() {
-	type K = MlKem1024P384;
+	run_concrete_hybrid_vectors::<MlKem1024P384>();
+}
+
+/// The same vectors through the aws-lc-rs P-384 backend.
+#[cfg(feature = "aws-lc")]
+#[test]
+fn mlkem1024_p384_aws_lc_concrete_hybrid_vectors() {
+	run_concrete_hybrid_vectors::<MlKem1024P384AwsLc>();
+}
+
+fn run_concrete_hybrid_vectors<K: Kem>() {
 	let vectors: Vec<HybridVector> =
 		serde_json::from_str(include_str!("test_vectors_mlkem1024_p384.json"))
 			.expect("parse MLKEM1024-P384 KAT");

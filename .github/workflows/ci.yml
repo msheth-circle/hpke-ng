@@ -53,6 +53,14 @@ jobs:
         run: cargo test --features pq,hazmat-kat-internals
       - name: cargo test (pq + both hazmat features)
         run: cargo test --features pq,hazmat-differential,hazmat-kat-internals
+      # aws-lc-sys builds AWS-LC from C and assembly sources; the Windows legs
+      # are left out until its toolchain needs (NASM) are set up there.
+      - name: cargo clippy (aws-lc)
+        if: runner.os != 'Windows'
+        run: cargo clippy --all-targets --features pq,aws-lc -- -D warnings
+      - name: cargo test (pq + aws-lc)
+        if: runner.os != 'Windows'
+        run: cargo test --features pq,aws-lc
       - name: cargo build --release
         run: cargo build --release
 

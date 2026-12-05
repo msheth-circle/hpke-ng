@@ -220,6 +220,27 @@ mod pq {
 		HkdfSha256,
 		Aes256Gcm
 	);
+	#[cfg(feature = "aws-lc")]
+	roundtrip_base_sealing!(
+		rt_mlkem1024p384_awslc_sha384_aes256_base,
+		MlKem1024P384AwsLc,
+		HkdfSha384,
+		Aes256Gcm
+	);
+	#[cfg(feature = "aws-lc")]
+	roundtrip_base_sealing!(
+		rt_mlkem768p384_awslc_sha256_aes256_base,
+		MlKem768P384AwsLc,
+		HkdfSha256,
+		Aes256Gcm
+	);
+	#[cfg(feature = "aws-lc")]
+	roundtrip_psk_sealing!(
+		rt_mlkem1024p384_awslc_sha256_chacha20_psk,
+		MlKem1024P384AwsLc,
+		HkdfSha256,
+		ChaCha20Poly1305
+	);
 }
 
 // PSK input validation lives in `Psk::new`, so it is structurally unreachable
