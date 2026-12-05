@@ -39,7 +39,18 @@ x-wing           = { version = "0.1.0", default-features = false, features = ["z
 default = ["std"]
 # aes-gcm and chacha20poly1305 0.11 no longer have `std` features; their
 # error types implement `core::error::Error` unconditionally.
-std     = ["subtle/std"]
+#
+# The curve crates' precomputed base-point tables speed up every fixed-base
+# scalar multiplication (key generation, the ephemeral key in `encap`). They
+# are initialized lazily, which needs `std` (or `critical-section`), so they
+# are enabled here and no_std builds keep the table-free path.
+std     = [
+	"subtle/std",
+	"p256/std", "p256/precomputed-tables",
+	"p384/std", "p384/precomputed-tables",
+	"p521/std", "p521/precomputed-tables",
+	"k256/std", "k256/precomputed-tables",
+]
 pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
 comparative = ["pq"]
 hazmat-differential  = []
