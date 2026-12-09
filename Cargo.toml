@@ -37,6 +37,7 @@ p256             = { version = "0.14", default-features = false, features = ["ar
 p384             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 p521             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 k256             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
+primeorder       = { version = "0.14", default-features = false, optional = true }
 ml-kem           = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
 x-wing           = { version = "0.1.0", default-features = false, features = ["zeroize"], optional = true }
 
@@ -45,6 +46,17 @@ default = ["std"]
 # aes-gcm and chacha20poly1305 0.11 no longer have `std` features; their
 # error types implement `core::error::Error` unconditionally.
 std     = ["subtle/std"]
+# The prime-order curves build their tables lazily, which needs `primeorder/std`;
+# enabling it directly instead of `p*/std` keeps `getrandom` out of the graph.
+precomputed-tables = [
+	"std",
+	"dep:primeorder", "primeorder/std",
+	"p256/precomputed-tables",
+	"p384/precomputed-tables",
+	"p521/precomputed-tables",
+	"k256/precomputed-tables",
+	"x25519-dalek/precomputed-tables",
+]
 pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
 comparative = ["pq"]
 hazmat-differential  = []

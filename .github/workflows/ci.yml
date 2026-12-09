@@ -44,7 +44,7 @@ jobs:
       - name: cargo clippy (no-default-features)
         run: cargo clippy --lib --no-default-features -- -D warnings
       - name: cargo clippy (all features)
-        run: cargo clippy --all-targets --features pq,hazmat-kat-internals,hazmat-differential -- -D warnings
+        run: cargo clippy --all-targets --features pq,hazmat-kat-internals,hazmat-differential,precomputed-tables -- -D warnings
       - name: cargo test
         run: cargo test
       - name: cargo test (pq)
@@ -53,6 +53,8 @@ jobs:
         run: cargo test --features pq,hazmat-kat-internals
       - name: cargo test (pq + both hazmat features)
         run: cargo test --features pq,hazmat-differential,hazmat-kat-internals
+      - name: cargo test (pq + precomputed-tables)
+        run: cargo test --features pq,precomputed-tables
       - name: cargo build --release
         run: cargo build --release
 
@@ -67,6 +69,17 @@ jobs:
           targets: thumbv7em-none-eabihf
       - run: cargo check --target thumbv7em-none-eabihf --no-default-features
       - run: cargo check --target thumbv7em-none-eabihf --no-default-features --features pq
+
+  wasm:
+    name: wasm32 check (precomputed-tables)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.MSRV }}
+          targets: wasm32-unknown-unknown
+      - run: cargo check --target wasm32-unknown-unknown --features pq,precomputed-tables
 
   doc:
     name: cargo doc

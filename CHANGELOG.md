@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - **New: `MlKem1024P384` KEM** (`pq` feature): `MLKEM1024-P384` (draft-irtf-cfrg-concrete-hybrid-kems §4.3), HPKE KEM ID `0x0051` (draft-ietf-hpke-pq §4).
+- **New: opt-in `precomputed-tables` feature** (implies `std`): precomputed base-point tables for X25519, P-256, P-384, P-521 and secp256k1, which speed up `generate` and `encap`. Default builds do not change.
 
 ## [0.2.0] - 2026-07-28
 

@@ -44,6 +44,7 @@ The design takes one position on each: no provider abstraction, no owned RNG, ty
 - **Caller-provided RNG.** No PRNG owned by the configuration; cloning cannot alias randomness.
 - **Structural nonce-reuse prevention.** `Context` is non-cloneable and refuses to encrypt at `seq == u64::MAX`.
 - **`no_std` + `alloc`.** `HpkeError` implements `core::error::Error` regardless; the default `std` feature only forwards `std` to the `subtle` dependency.
+- **Opt-in base-point tables.** The `precomputed-tables` feature (implies `std`) speeds up `generate` and `encap`, not `decap`. Each prime-order curve builds its table on first use (P-256 25 KB, P-384 55 KB, P-521 113 KB, secp256k1 31 KB); X25519 uses a static one. It does not pull in `getrandom`.
 - **One provider stack.** All primitives from RustCrypto-org crates.
 
 ## Compile-time guarantees
