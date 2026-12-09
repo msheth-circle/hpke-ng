@@ -63,6 +63,8 @@ pub use kem::{
 };
 pub use psk::{MIN_PSK_LEN, Psk};
 
+#[cfg(feature = "aws-lc")]
+pub use kem::pq::MlKem1024P384AwsLc;
 #[cfg(feature = "pq")]
 pub use kem::pq::{MlKem768, MlKem1024, MlKem1024P384, XWingDraft06};
 

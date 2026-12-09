@@ -9,7 +9,7 @@
 //!
 //! Run with:
 //! ```
-//! RUSTFLAGS="-C target-cpu=native" cargo bench --bench bench [--features pq]
+//! RUSTFLAGS="-C target-cpu=native" cargo bench --bench bench [--features pq | aws-lc]
 //! ```
 
 use std::hint::black_box;
@@ -274,6 +274,38 @@ fn bench_kem_mlkem1024p384(c: &mut Criterion) {
 	g.finish();
 }
 
+#[cfg(feature = "aws-lc")]
+fn bench_kem_mlkem1024p384_awslc(c: &mut Criterion) {
+	let mut g = c.benchmark_group("kem/mlkem1024p384_awslc");
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+
+	g.bench_function("hpke_ng/generate", |b| {
+		b.iter(|| MlKem1024P384AwsLc::generate(&mut prng).unwrap())
+	});
+
+	let ikm = [0x99u8; 64];
+	g.bench_function("hpke_ng/derive_key_pair", |b| {
+		b.iter(|| MlKem1024P384AwsLc::derive_key_pair(black_box(&ikm)).unwrap())
+	});
+
+	{
+		let (_, pk) = MlKem1024P384AwsLc::generate(&mut prng).unwrap();
+		g.bench_function("hpke_ng/encap", |b| {
+			b.iter(|| MlKem1024P384AwsLc::encap(&mut prng, black_box(&pk)).unwrap())
+		});
+	}
+
+	{
+		let (sk, pk) = MlKem1024P384AwsLc::generate(&mut prng).unwrap();
+		let (_, enc) = MlKem1024P384AwsLc::encap(&mut prng, &pk).unwrap();
+		g.bench_function("hpke_ng/decap", |b| {
+			b.iter(|| MlKem1024P384AwsLc::decap(black_box(&enc), &sk).unwrap())
+		});
+	}
+
+	g.finish();
+}
+
 // =============================================================================
 //  Setup paths: setup_sender / setup_receiver across ciphersuites
 // =============================================================================
@@ -439,6 +471,26 @@ fn bench_setup_mlkem1024p384_aes256(c: &mut Criterion) {
 	g.finish();
 
 	let mut g = c.benchmark_group("mlkem1024p384_aes256/setup_receiver_base");
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Suite::setup_receiver_base(black_box(&enc), &sk, b"info").unwrap())
+	});
+	g.finish();
+}
+
+#[cfg(feature = "aws-lc")]
+fn bench_setup_mlkem1024p384_awslc_aes256(c: &mut Criterion) {
+	type Suite = Hpke<MlKem1024P384AwsLc, HkdfSha384, Aes256Gcm>;
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+	let (sk, pk) = MlKem1024P384AwsLc::generate(&mut prng).unwrap();
+	let (enc, _) = Suite::setup_sender_base(&mut prng, &pk, b"info").unwrap();
+
+	let mut g = c.benchmark_group("mlkem1024p384_awslc_aes256/setup_sender_base");
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Suite::setup_sender_base(&mut prng, black_box(&pk), b"info").unwrap())
+	});
+	g.finish();
+
+	let mut g = c.benchmark_group("mlkem1024p384_awslc_aes256/setup_receiver_base");
 	g.bench_function("hpke_ng", |b| {
 		b.iter(|| Suite::setup_receiver_base(black_box(&enc), &sk, b"info").unwrap())
 	});
@@ -690,5 +742,17 @@ criterion_group! {
 		bench_roundtrip,
 }
 
-#[cfg(feature = "pq")]
+#[cfg(feature = "aws-lc")]
+criterion_group! {
+	name = aws_lc_benches;
+	config = quick();
+	targets =
+		bench_kem_mlkem1024p384_awslc,
+		bench_setup_mlkem1024p384_awslc_aes256,
+}
+
+#[cfg(all(feature = "pq", not(feature = "aws-lc")))]
 criterion_main!(pq_benches);
+
+#[cfg(feature = "aws-lc")]
+criterion_main!(pq_benches, aws_lc_benches);

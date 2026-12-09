@@ -55,6 +55,13 @@ jobs:
         run: cargo test --features pq,hazmat-differential,hazmat-kat-internals
       - name: cargo test (pq + precomputed-tables)
         run: cargo test --features pq,precomputed-tables
+      # aws-lc-sys needs NASM on Windows, which these runners do not set up.
+      - name: cargo clippy (aws-lc)
+        if: runner.os != 'Windows'
+        run: cargo clippy --all-targets --features aws-lc -- -D warnings
+      - name: cargo test (aws-lc)
+        if: runner.os != 'Windows'
+        run: cargo test --features aws-lc
       - name: cargo build --release
         run: cargo build --release
 
@@ -91,7 +98,7 @@ jobs:
           toolchain: ${{ env.MSRV }}
       - env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --features pq
+        run: cargo doc --no-deps --features aws-lc
 
   deny:
     name: cargo-deny

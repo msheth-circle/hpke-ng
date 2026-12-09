@@ -19,7 +19,7 @@ use rand_core::CryptoRng;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::HpkeError;
-use crate::kem::dh::{DhPrivateKey, DiffieHellman, P384, P384PublicKeyWrap};
+use crate::kem::dh::{DiffieHellman, P384, P384PrivateKeyWrap, P384PublicKeyWrap};
 use crate::kem::{Kem, kem_suite_id};
 use crate::sealed::Sealed;
 
@@ -573,187 +573,363 @@ ml_kem_variant!(
 // HPKE as KEM ID 0x0051 (draft-ietf-hpke-pq §4).
 // ---------------------------------------------------------------------------
 
-/// `MLKEM1024-P384`: ML-KEM-1024 and P-384, combined with SHA3-256.
-///
-/// Implements [`Kem`] only — no auth variant.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MlKem1024P384;
+/// The P-384 nominal group (draft-irtf-cfrg-hybrid-kems §4.2) behind
+/// MLKEM1024-P384. Elements use the uncompressed SEC1 encoding.
+trait P384Backend {
+	type Scalar: Zeroize;
+	type Point: AsRef<[u8]> + Clone + core::fmt::Debug;
 
-impl Sealed for MlKem1024P384 {}
+	/// `RandomScalar(seed)` (draft-irtf-cfrg-concrete-hybrid-kems §3.1.1).
+	/// `Nseed = Nscalar`, so `None` is "Rejection sampling failed".
+	fn random_scalar(seed: &[u8; P384::PRIVATE_KEY_LEN]) -> Option<Self::Scalar>;
 
-/// Public (encapsulation) key for `MLKEM1024-P384`.
-///
-/// Wire format: 1568 bytes ML-KEM-1024 encapsulation key || 97 bytes
-/// uncompressed P-384 point.
-#[derive(Clone, Debug)]
-pub struct MlKem1024P384PublicKey {
-	bytes: Vec<u8>,
-	pq: MlKem1024PublicKey,
-	t: P384PublicKeyWrap,
+	/// `SerializeElement(Exp(g, sk))`.
+	fn public_point(sk: &Self::Scalar) -> Option<[u8; P384::PUBLIC_KEY_LEN]>;
+
+	/// `DeserializeElement`: uncompressed SEC1 only.
+	fn parse_point(bytes: &[u8]) -> Option<Self::Point>;
+
+	/// `ElementToSharedSecret(Exp(pk, sk))`. Unlike DHKEM, a zero
+	/// x-coordinate is valid.
+	fn dh(sk: &Self::Scalar, pk: &Self::Point) -> Option<Zeroizing<[u8; P384::SHARED_SECRET_LEN]>>;
 }
 
-impl AsRef<[u8]> for MlKem1024P384PublicKey {
-	fn as_ref(&self) -> &[u8] {
-		&self.bytes
+/// The `RustCrypto` `p384` crate.
+struct RustCryptoP384;
+
+impl P384Backend for RustCryptoP384 {
+	type Scalar = P384PrivateKeyWrap;
+	type Point = P384PublicKeyWrap;
+
+	fn random_scalar(seed: &[u8; P384::PRIVATE_KEY_LEN]) -> Option<Self::Scalar> {
+		P384::sk_from_bytes(seed).ok()
 	}
-}
 
-/// Private (decapsulation) key for `MLKEM1024-P384`: the 32-byte seed plus
-/// both expanded component keys.
-pub struct MlKem1024P384PrivateKey {
-	seed: [u8; 32],
-	pq: MlKem1024PrivateKey,
-	t: DhPrivateKey<P384>,
-}
-
-impl Zeroize for MlKem1024P384PrivateKey {
-	fn zeroize(&mut self) {
-		self.seed.zeroize();
-		self.pq.zeroize();
-		self.t.zeroize();
+	fn public_point(sk: &Self::Scalar) -> Option<[u8; P384::PUBLIC_KEY_LEN]> {
+		P384::sk_to_pk(sk).as_ref().try_into().ok()
 	}
-}
 
-impl ZeroizeOnDrop for MlKem1024P384PrivateKey {}
-
-impl Drop for MlKem1024P384PrivateKey {
-	fn drop(&mut self) {
-		self.zeroize();
+	fn parse_point(bytes: &[u8]) -> Option<Self::Point> {
+		P384::pk_from_bytes(bytes).ok()
 	}
-}
 
-/// Encapsulated key (ciphertext) for `MLKEM1024-P384`.
-///
-/// Wire format: 1568 bytes ML-KEM-1024 ciphertext || 97 bytes uncompressed
-/// P-384 point.
-#[derive(Clone, Debug)]
-pub struct MlKem1024P384EncappedKey(Vec<u8>);
-
-impl AsRef<[u8]> for MlKem1024P384EncappedKey {
-	fn as_ref(&self) -> &[u8] {
-		&self.0
+	fn dh(sk: &Self::Scalar, pk: &Self::Point) -> Option<Zeroizing<[u8; P384::SHARED_SECRET_LEN]>> {
+		let shared = P384::ecdh(sk, pk);
+		let mut out = Zeroizing::new([0u8; P384::SHARED_SECRET_LEN]);
+		out.copy_from_slice(shared.raw_secret_bytes());
+		Some(out)
 	}
 }
 
-impl Kem for MlKem1024P384 {
-	const ID: u16 = 0x0051;
-	const ENCAPPED_KEY_LEN: usize = MlKem1024::ENCAPPED_KEY_LEN + P384::PUBLIC_KEY_LEN;
-	const PUBLIC_KEY_LEN: usize = MlKem1024::PUBLIC_KEY_LEN + P384::PUBLIC_KEY_LEN;
-	const PRIVATE_KEY_LEN: usize = 32;
-	const SHARED_SECRET_LEN: usize = 32;
+#[cfg(feature = "aws-lc")]
+use aws_lc_p384::AwsLcP384;
 
-	type PublicKey = MlKem1024P384PublicKey;
-	type PrivateKey = MlKem1024P384PrivateKey;
-	type EncappedKey = MlKem1024P384EncappedKey;
-	type SharedSecret = MlKemSharedSecret;
+#[cfg(feature = "aws-lc")]
+mod aws_lc_p384 {
+	use aws_lc_rs::agreement::{ECDH_P384, ParsedPublicKey, PrivateKey, UnparsedPublicKey, agree};
+	use zeroize::{Zeroize, Zeroizing};
 
-	fn generate<R: CryptoRng>(
-		rng: &mut R,
-	) -> Result<(Self::PrivateKey, Self::PublicKey), HpkeError> {
-		let mut seed = Zeroizing::new([0u8; 32]);
-		rng.fill_bytes(&mut seed[..]);
-		ml_kem_1024_p384_from_seed(&seed)
-	}
+	use super::{DiffieHellman, P384, P384Backend};
 
-	fn derive_key_pair(ikm: &[u8]) -> Result<(Self::PrivateKey, Self::PublicKey), HpkeError> {
-		// draft-ietf-hpke-pq §4.2, as for X-Wing.
-		let mut seed = Zeroizing::new([0u8; 32]);
-		shake256_labeled_derive(
-			kem_suite_id(Self::ID),
-			DERIVE_KEY_PAIR_LABEL,
-			ikm,
-			&mut seed[..],
-		)?;
-		ml_kem_1024_p384_from_seed(&seed)
-	}
+	/// aws-lc-rs (AWS-LC) P-384.
+	pub(super) struct AwsLcP384;
 
-	fn encap<R: CryptoRng>(
-		rng: &mut R,
-		pk_r: &Self::PublicKey,
-	) -> Result<(Self::SharedSecret, Self::EncappedKey), HpkeError> {
-		// PQ randomness first, then the P-384 seed (draft-irtf-cfrg-hybrid-kems App. A).
-		let (ss_pq, ct_pq) = MlKem1024::encap(rng, &pk_r.pq)?;
-		let mut seed_e = Zeroizing::new([0u8; P384::PRIVATE_KEY_LEN]);
-		rng.fill_bytes(&mut seed_e[..]);
-		let sk_e = P384::sk_from_bytes(&seed_e[..]).map_err(|_| HpkeError::EncapError)?;
-		let ct_t = P384::sk_to_pk(&sk_e);
-		let ss_t = P384::ecdh(&sk_e, &pk_r.t);
-		let ss = ml_kem_1024_p384_combine(
-			ss_pq.as_ref(),
-			ss_t.raw_secret_bytes(),
-			ct_t.as_ref(),
-			pk_r.t.as_ref(),
-		);
-		let mut enc = Vec::with_capacity(Self::ENCAPPED_KEY_LEN);
-		enc.extend_from_slice(ct_pq.as_ref());
-		enc.extend_from_slice(ct_t.as_ref());
-		Ok((ss, MlKem1024P384EncappedKey(enc)))
-	}
+	/// `zeroize` frees the `EVP_PKEY`; AWS-LC cleanses the scalar on free.
+	pub(super) struct AwsLcP384Scalar(Option<PrivateKey>);
 
-	fn decap(
-		enc: &Self::EncappedKey,
-		sk_r: &Self::PrivateKey,
-	) -> Result<Self::SharedSecret, HpkeError> {
-		let (ct_pq, ct_t) = enc
-			.0
-			.split_at_checked(MlKem1024::ENCAPPED_KEY_LEN)
-			.ok_or(HpkeError::InvalidEncappedKey)?;
-		let pk_e = P384::pk_from_bytes(ct_t).map_err(|_| HpkeError::InvalidEncappedKey)?;
-		let ss_pq = MlKem1024::decap(&MlKem1024EncappedKey(ct_pq.to_vec()), &sk_r.pq)?;
-		let ss_t = P384::ecdh(&sk_r.t.sk, &pk_e);
-		Ok(ml_kem_1024_p384_combine(
-			ss_pq.as_ref(),
-			ss_t.raw_secret_bytes(),
-			ct_t,
-			&sk_r.t.pk_bytes,
-		))
-	}
-
-	fn pk_from_bytes(b: &[u8]) -> Result<Self::PublicKey, HpkeError> {
-		if b.len() != Self::PUBLIC_KEY_LEN {
-			return Err(HpkeError::InvalidPublicKey);
+	impl Zeroize for AwsLcP384Scalar {
+		fn zeroize(&mut self) {
+			self.0 = None;
 		}
-		let (ek_pq, ek_t) = b.split_at(MlKem1024::PUBLIC_KEY_LEN);
-		Ok(MlKem1024P384PublicKey {
-			bytes: b.to_vec(),
-			pq: MlKem1024::pk_from_bytes(ek_pq)?,
-			t: P384::pk_from_bytes(ek_t)?,
-		})
 	}
 
-	fn sk_from_bytes(b: &[u8]) -> Result<Self::PrivateKey, HpkeError> {
-		if b.len() != Self::PRIVATE_KEY_LEN {
-			return Err(HpkeError::InvalidPrivateKey);
+	impl P384Backend for AwsLcP384 {
+		type Scalar = AwsLcP384Scalar;
+		type Point = ParsedPublicKey;
+
+		fn random_scalar(seed: &[u8; P384::PRIVATE_KEY_LEN]) -> Option<Self::Scalar> {
+			PrivateKey::from_private_key(&ECDH_P384, seed)
+				.ok()
+				.map(|sk| AwsLcP384Scalar(Some(sk)))
 		}
-		let mut seed = Zeroizing::new([0u8; 32]);
-		seed.copy_from_slice(b);
-		let (sk, _pk) =
-			ml_kem_1024_p384_from_seed(&seed).map_err(|_| HpkeError::InvalidPrivateKey)?;
-		Ok(sk)
-	}
 
-	fn enc_from_bytes(b: &[u8]) -> Result<Self::EncappedKey, HpkeError> {
-		if b.len() != Self::ENCAPPED_KEY_LEN {
-			return Err(HpkeError::InvalidEncappedKey);
+		fn public_point(sk: &Self::Scalar) -> Option<[u8; P384::PUBLIC_KEY_LEN]> {
+			// The returned `PublicKey` shares the private `EVP_PKEY`; drop it here.
+			sk.0.as_ref()?
+				.compute_public_key()
+				.ok()?
+				.as_ref()
+				.try_into()
+				.ok()
 		}
-		Ok(MlKem1024P384EncappedKey(b.to_vec()))
-	}
 
-	fn pk_to_bytes(pk: &Self::PublicKey) -> Vec<u8> {
-		pk.bytes.clone()
-	}
+		fn parse_point(bytes: &[u8]) -> Option<Self::Point> {
+			// aws-lc-rs also accepts compressed, hybrid and SPKI encodings.
+			if bytes.len() != P384::PUBLIC_KEY_LEN || bytes[0] != 0x04 {
+				return None;
+			}
+			ParsedPublicKey::try_from(UnparsedPublicKey::new(&ECDH_P384, bytes)).ok()
+		}
 
-	fn sk_to_bytes(sk: &Self::PrivateKey) -> Zeroizing<Vec<u8>> {
-		Zeroizing::new(sk.seed.to_vec())
+		fn dh(
+			sk: &Self::Scalar,
+			pk: &Self::Point,
+		) -> Option<Zeroizing<[u8; P384::SHARED_SECRET_LEN]>> {
+			agree(sk.0.as_ref()?, pk.clone(), (), |z| {
+				let mut out = Zeroizing::new([0u8; P384::SHARED_SECRET_LEN]);
+				out.copy_from_slice(z.get(..P384::SHARED_SECRET_LEN).ok_or(())?);
+				Ok(out)
+			})
+			.ok()
+		}
 	}
 }
 
-/// `DeriveKeyPair(seed)` with `expandDecapsKeyG` (draft-irtf-cfrg-hybrid-kems
-/// §5.1.1, §5.5).
-#[allow(clippy::similar_names)]
-fn ml_kem_1024_p384_from_seed(
+/// Emit an MLKEM1024-P384 KEM on one [`P384Backend`]: the marker type, its
+/// key wrappers, its [`Kem`] impl and a `from_seed` helper.
+macro_rules! ml_kem_1024_p384 {
+	(
+		$(#[$doc:meta])*
+		$marker:ident, $backend:ty, $pk_wrap:ident, $sk_wrap:ident, $enc_wrap:ident,
+		$from_seed:ident $(,)?
+	) => {
+		$(#[$doc])*
+		#[derive(Debug, Clone, Copy, Default)]
+		pub struct $marker;
+
+		impl Sealed for $marker {}
+
+		/// Public (encapsulation) key for `MLKEM1024-P384`.
+		///
+		/// Wire format: 1568 bytes ML-KEM-1024 encapsulation key || 97 bytes
+		/// uncompressed P-384 point.
+		#[derive(Clone, Debug)]
+		pub struct $pk_wrap {
+			bytes: Vec<u8>,
+			pq: MlKem1024PublicKey,
+			t: <$backend as P384Backend>::Point,
+		}
+
+		impl AsRef<[u8]> for $pk_wrap {
+			fn as_ref(&self) -> &[u8] {
+				&self.bytes
+			}
+		}
+
+		/// Private (decapsulation) key for `MLKEM1024-P384`: the 32-byte seed
+		/// plus both expanded component keys and the P-384 public point.
+		pub struct $sk_wrap {
+			seed: [u8; 32],
+			pq: MlKem1024PrivateKey,
+			t: <$backend as P384Backend>::Scalar,
+			ek_t: [u8; P384::PUBLIC_KEY_LEN],
+		}
+
+		impl Zeroize for $sk_wrap {
+			fn zeroize(&mut self) {
+				self.seed.zeroize();
+				self.pq.zeroize();
+				self.t.zeroize();
+			}
+		}
+
+		impl ZeroizeOnDrop for $sk_wrap {}
+
+		impl Drop for $sk_wrap {
+			fn drop(&mut self) {
+				self.zeroize();
+			}
+		}
+
+		/// Encapsulated key (ciphertext) for `MLKEM1024-P384`.
+		///
+		/// Wire format: 1568 bytes ML-KEM-1024 ciphertext || 97 bytes
+		/// uncompressed P-384 point.
+		#[derive(Clone, Debug)]
+		pub struct $enc_wrap(Vec<u8>);
+
+		impl AsRef<[u8]> for $enc_wrap {
+			fn as_ref(&self) -> &[u8] {
+				&self.0
+			}
+		}
+
+		impl Kem for $marker {
+			const ID: u16 = 0x0051;
+			const ENCAPPED_KEY_LEN: usize = MlKem1024::ENCAPPED_KEY_LEN + P384::PUBLIC_KEY_LEN;
+			const PUBLIC_KEY_LEN: usize = MlKem1024::PUBLIC_KEY_LEN + P384::PUBLIC_KEY_LEN;
+			const PRIVATE_KEY_LEN: usize = 32;
+			const SHARED_SECRET_LEN: usize = 32;
+
+			type PublicKey = $pk_wrap;
+			type PrivateKey = $sk_wrap;
+			type EncappedKey = $enc_wrap;
+			type SharedSecret = MlKemSharedSecret;
+
+			fn generate<R: CryptoRng>(
+				rng: &mut R,
+			) -> Result<(Self::PrivateKey, Self::PublicKey), HpkeError> {
+				let mut seed = Zeroizing::new([0u8; 32]);
+				rng.fill_bytes(&mut seed[..]);
+				$from_seed(&seed)
+			}
+
+			fn derive_key_pair(
+				ikm: &[u8],
+			) -> Result<(Self::PrivateKey, Self::PublicKey), HpkeError> {
+				// draft-ietf-hpke-pq §4.2, as for X-Wing.
+				let mut seed = Zeroizing::new([0u8; 32]);
+				shake256_labeled_derive(
+					kem_suite_id(Self::ID),
+					DERIVE_KEY_PAIR_LABEL,
+					ikm,
+					&mut seed[..],
+				)?;
+				$from_seed(&seed)
+			}
+
+			fn encap<R: CryptoRng>(
+				rng: &mut R,
+				pk_r: &Self::PublicKey,
+			) -> Result<(Self::SharedSecret, Self::EncappedKey), HpkeError> {
+				// PQ randomness first, then the P-384 seed (draft-irtf-cfrg-hybrid-kems App. A).
+				let (ss_pq, ct_pq) = MlKem1024::encap(rng, &pk_r.pq)?;
+				let mut seed_e = Zeroizing::new([0u8; P384::PRIVATE_KEY_LEN]);
+				rng.fill_bytes(&mut seed_e[..]);
+				let sk_e = <$backend>::random_scalar(&seed_e).ok_or(HpkeError::EncapError)?;
+				let ct_t = <$backend>::public_point(&sk_e).ok_or(HpkeError::EncapError)?;
+				let ss_t = <$backend>::dh(&sk_e, &pk_r.t).ok_or(HpkeError::EncapError)?;
+				let ss = ml_kem_1024_p384_combine(
+					ss_pq.as_ref(),
+					&ss_t[..],
+					&ct_t,
+					pk_r.t.as_ref(),
+				);
+				let mut enc = Vec::with_capacity(Self::ENCAPPED_KEY_LEN);
+				enc.extend_from_slice(ct_pq.as_ref());
+				enc.extend_from_slice(&ct_t);
+				Ok((ss, $enc_wrap(enc)))
+			}
+
+			fn decap(
+				enc: &Self::EncappedKey,
+				sk_r: &Self::PrivateKey,
+			) -> Result<Self::SharedSecret, HpkeError> {
+				let (ct_pq, ct_t) = enc
+					.0
+					.split_at_checked(MlKem1024::ENCAPPED_KEY_LEN)
+					.ok_or(HpkeError::InvalidEncappedKey)?;
+				let pk_e = <$backend>::parse_point(ct_t).ok_or(HpkeError::InvalidEncappedKey)?;
+				let ss_pq = MlKem1024::decap(&MlKem1024EncappedKey(ct_pq.to_vec()), &sk_r.pq)?;
+				let ss_t = <$backend>::dh(&sk_r.t, &pk_e).ok_or(HpkeError::DecapError)?;
+				Ok(ml_kem_1024_p384_combine(
+					ss_pq.as_ref(),
+					&ss_t[..],
+					ct_t,
+					&sk_r.ek_t,
+				))
+			}
+
+			fn pk_from_bytes(b: &[u8]) -> Result<Self::PublicKey, HpkeError> {
+				if b.len() != Self::PUBLIC_KEY_LEN {
+					return Err(HpkeError::InvalidPublicKey);
+				}
+				let (ek_pq, ek_t) = b.split_at(MlKem1024::PUBLIC_KEY_LEN);
+				Ok($pk_wrap {
+					bytes: b.to_vec(),
+					pq: MlKem1024::pk_from_bytes(ek_pq)?,
+					t: <$backend>::parse_point(ek_t).ok_or(HpkeError::InvalidPublicKey)?,
+				})
+			}
+
+			fn sk_from_bytes(b: &[u8]) -> Result<Self::PrivateKey, HpkeError> {
+				if b.len() != Self::PRIVATE_KEY_LEN {
+					return Err(HpkeError::InvalidPrivateKey);
+				}
+				let mut seed = Zeroizing::new([0u8; 32]);
+				seed.copy_from_slice(b);
+				let (sk, _pk) = $from_seed(&seed).map_err(|_| HpkeError::InvalidPrivateKey)?;
+				Ok(sk)
+			}
+
+			fn enc_from_bytes(b: &[u8]) -> Result<Self::EncappedKey, HpkeError> {
+				if b.len() != Self::ENCAPPED_KEY_LEN {
+					return Err(HpkeError::InvalidEncappedKey);
+				}
+				Ok($enc_wrap(b.to_vec()))
+			}
+
+			fn pk_to_bytes(pk: &Self::PublicKey) -> Vec<u8> {
+				pk.bytes.clone()
+			}
+
+			fn sk_to_bytes(sk: &Self::PrivateKey) -> Zeroizing<Vec<u8>> {
+				Zeroizing::new(sk.seed.to_vec())
+			}
+		}
+
+		/// `DeriveKeyPair(seed)` with `expandDecapsKeyG`
+		/// (draft-irtf-cfrg-hybrid-kems §5.1.1, §5.5).
+		#[allow(clippy::similar_names)]
+		fn $from_seed(seed: &[u8; 32]) -> Result<($sk_wrap, $pk_wrap), HpkeError> {
+			let (seed_pq, seed_t) = ml_kem_1024_p384_expand(seed);
+			let (pq_sk, pq_pk) = ml_kem_1024_from_seed(&seed_pq);
+			let t_sk = <$backend>::random_scalar(&seed_t).ok_or(HpkeError::DeriveKeyPairError)?;
+			let ek_t = <$backend>::public_point(&t_sk).ok_or(HpkeError::DeriveKeyPairError)?;
+			let t_pk = <$backend>::parse_point(&ek_t).ok_or(HpkeError::DeriveKeyPairError)?;
+
+			let mut bytes = Vec::with_capacity(<$marker as Kem>::PUBLIC_KEY_LEN);
+			bytes.extend_from_slice(pq_pk.as_ref());
+			bytes.extend_from_slice(&ek_t);
+			Ok((
+				$sk_wrap {
+					seed: *seed,
+					pq: pq_sk,
+					t: t_sk,
+					ek_t,
+				},
+				$pk_wrap {
+					bytes,
+					pq: pq_pk,
+					t: t_pk,
+				},
+			))
+		}
+	};
+}
+
+ml_kem_1024_p384!(
+	/// `MLKEM1024-P384`: ML-KEM-1024 and P-384, combined with SHA3-256.
+	///
+	/// Implements [`Kem`] only — no auth variant.
+	MlKem1024P384,
+	RustCryptoP384,
+	MlKem1024P384PublicKey,
+	MlKem1024P384PrivateKey,
+	MlKem1024P384EncappedKey,
+	ml_kem_1024_p384_from_seed,
+);
+
+#[cfg(feature = "aws-lc")]
+ml_kem_1024_p384!(
+	/// [`MlKem1024P384`] with P-384 on aws-lc-rs: the same KEM ID, keys and
+	/// wire bytes. Requires the `aws-lc` feature.
+	MlKem1024P384AwsLc,
+	AwsLcP384,
+	MlKem1024P384AwsLcPublicKey,
+	MlKem1024P384AwsLcPrivateKey,
+	MlKem1024P384AwsLcEncappedKey,
+	ml_kem_1024_p384_aws_lc_from_seed,
+);
+
+/// `expandDecapsKeyG`'s `SHAKE256(seed)` split into `seed_PQ` and `seed_T`
+/// (draft-irtf-cfrg-hybrid-kems §5.1.1).
+fn ml_kem_1024_p384_expand(
 	seed: &[u8; 32],
-) -> Result<(MlKem1024P384PrivateKey, MlKem1024P384PublicKey), HpkeError> {
+) -> (
+	Zeroizing<[u8; MlKem1024::PRIVATE_KEY_LEN]>,
+	Zeroizing<[u8; P384::PRIVATE_KEY_LEN]>,
+) {
 	use shake::digest::{ExtendableOutput, Update, XofReader};
 
 	let mut seed_pq = Zeroizing::new([0u8; MlKem1024::PRIVATE_KEY_LEN]);
@@ -763,27 +939,7 @@ fn ml_kem_1024_p384_from_seed(
 	let mut reader = xof.finalize_xof();
 	reader.read(&mut seed_pq[..]);
 	reader.read(&mut seed_t[..]);
-
-	let (pq_sk, pq_pk) = ml_kem_1024_from_seed(&seed_pq);
-	// RandomScalar with Nseed = Nscalar: a single candidate.
-	let t_sk = P384::sk_from_bytes(&seed_t[..]).map_err(|_| HpkeError::DeriveKeyPairError)?;
-	let t_pk = P384::sk_to_pk(&t_sk);
-
-	let mut bytes = Vec::with_capacity(MlKem1024P384::PUBLIC_KEY_LEN);
-	bytes.extend_from_slice(pq_pk.as_ref());
-	bytes.extend_from_slice(t_pk.as_ref());
-	Ok((
-		MlKem1024P384PrivateKey {
-			seed: *seed,
-			pq: pq_sk,
-			t: DhPrivateKey::from_pair(t_sk, &t_pk),
-		},
-		MlKem1024P384PublicKey {
-			bytes,
-			pq: pq_pk,
-			t: t_pk,
-		},
-	))
+	(seed_pq, seed_t)
 }
 
 /// `C2PRICombiner` (draft-irtf-cfrg-hybrid-kems §5.1.3) with SHA3-256.
@@ -838,6 +994,12 @@ mod tests {
 	sk_roundtrip_test!(ml_kem_768_sk_to_bytes_roundtrip, MlKem768, 64);
 	sk_roundtrip_test!(ml_kem_1024_sk_to_bytes_roundtrip, MlKem1024, 64);
 	sk_roundtrip_test!(ml_kem_1024_p384_sk_to_bytes_roundtrip, MlKem1024P384, 32);
+	#[cfg(feature = "aws-lc")]
+	sk_roundtrip_test!(
+		ml_kem_1024_p384_aws_lc_sk_to_bytes_roundtrip,
+		MlKem1024P384AwsLc,
+		32
+	);
 
 	/// `DeriveKeyPair` derives a 32-byte seed via `LabeledDerive`
 	/// (draft-ietf-hpke-pq §4.2), so any IKM length yields a working key pair.
@@ -903,6 +1065,11 @@ mod tests {
 		ml_kem_1024_p384_derive_key_pair_seed_invariants,
 		MlKem1024P384
 	);
+	#[cfg(feature = "aws-lc")]
+	ml_kem_derive_seed_test!(
+		ml_kem_1024_p384_aws_lc_derive_key_pair_seed_invariants,
+		MlKem1024P384AwsLc
+	);
 
 	/// A manual `zeroize()` must scrub the seed AND drop the cached expanded
 	/// decapsulation key; a subsequent `decap` is a use-after-zeroize and
@@ -929,16 +1096,102 @@ mod tests {
 	zeroize_disables_decap_test!(ml_kem_768_zeroize_disables_decap, MlKem768);
 	zeroize_disables_decap_test!(ml_kem_1024_zeroize_disables_decap, MlKem1024);
 	zeroize_disables_decap_test!(ml_kem_1024_p384_zeroize_disables_decap, MlKem1024P384);
+	#[cfg(feature = "aws-lc")]
+	zeroize_disables_decap_test!(
+		ml_kem_1024_p384_aws_lc_zeroize_disables_decap,
+		MlKem1024P384AwsLc
+	);
 
 	/// `zeroize` also scrubs the P-384 scalar, which no longer yields its
 	/// public point.
-	#[test]
-	fn ml_kem_1024_p384_zeroize_scrubs_p384_scalar() {
-		let mut os_rng = SysRng;
-		let mut rng = UnwrapErr(&mut os_rng);
-		let (mut sk, _) = MlKem1024P384::generate(&mut rng).unwrap();
-		let ek_t = sk.t.pk_bytes.clone();
-		sk.zeroize();
-		assert_ne!(P384::pk_to_bytes(&P384::sk_to_pk(&sk.t.sk)), ek_t);
+	macro_rules! ml_kem_1024_p384_zeroize_scalar_test {
+		($name:ident, $kem:ty, $backend:ty) => {
+			#[test]
+			fn $name() {
+				let mut os_rng = SysRng;
+				let mut rng = UnwrapErr(&mut os_rng);
+				let (mut sk, _) = <$kem>::generate(&mut rng).unwrap();
+				sk.zeroize();
+				assert_ne!(<$backend>::public_point(&sk.t), Some(sk.ek_t));
+			}
+		};
 	}
+	ml_kem_1024_p384_zeroize_scalar_test!(
+		ml_kem_1024_p384_zeroize_scrubs_p384_scalar,
+		MlKem1024P384,
+		RustCryptoP384
+	);
+	#[cfg(feature = "aws-lc")]
+	ml_kem_1024_p384_zeroize_scalar_test!(
+		ml_kem_1024_p384_aws_lc_zeroize_scrubs_p384_scalar,
+		MlKem1024P384AwsLc,
+		AwsLcP384
+	);
+
+	/// A P-384 point with x = p, which is not a canonical encoding.
+	const P384_X_EQ_P: &str = "04fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff\
+		0000000000000000ffffffffc306610fb0ae5a159cf45c06069f22a6c5eb3641c602d42dea2c4b4f75550793\
+		406d80d2b91ad54f9048bd487af1ade1";
+
+	/// d⁻¹·(0, √b) for the P-384 scalar d of the seed `[0x01; 32]`, so the
+	/// shared point has x = 0.
+	const P384_ZERO_X: &str = "04f3cfc5daff161db218441fa75575812a50eac9852ba6349c3c45a52ebcfc8486\
+		d538b05ac926fe795f956310e5a0eac7cf1959f4f4b328393cc533a95ea23e4938d438d43aa943ab10bc3cb5fc\
+		e858c5063740d507f8d217fdd5fb36743c7037";
+
+	/// Every P-384 backend implements the same group: `RandomScalar` accepts
+	/// exactly `[1, n)`, only canonical uncompressed points parse, x = 0 is a
+	/// valid shared secret, and `zeroize` scrubs the scalar.
+	macro_rules! p384_backend_test {
+		($name:ident, $backend:ty) => {
+			#[test]
+			fn $name() {
+				type B = $backend;
+				let n: [u8; P384::PRIVATE_KEY_LEN] = hex::decode(
+					"ffffffffffffffffffffffffffffffffffffffffffffffff\
+					 c7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+				)
+				.unwrap()
+				.try_into()
+				.unwrap();
+				let mut n_minus_1 = n;
+				n_minus_1[P384::PRIVATE_KEY_LEN - 1] -= 1;
+				let mut one = [0u8; P384::PRIVATE_KEY_LEN];
+				one[P384::PRIVATE_KEY_LEN - 1] = 1;
+
+				assert!(B::random_scalar(&[0u8; P384::PRIVATE_KEY_LEN]).is_none());
+				assert!(B::random_scalar(&n).is_none());
+				assert!(B::random_scalar(&[0xFF; P384::PRIVATE_KEY_LEN]).is_none());
+				assert!(B::random_scalar(&n_minus_1).is_some());
+
+				// 1 · G: Gx starts 0xaa87ca22 (SP 800-186 §3.2.1.4).
+				let g = B::public_point(&B::random_scalar(&one).unwrap()).unwrap();
+				assert_eq!(g[..5], [0x04, 0xaa, 0x87, 0xca, 0x22]);
+				for tag in [0x00, 0x02, 0x03, 0x06, 0x07] {
+					let mut bad = g;
+					bad[0] = tag;
+					assert!(B::parse_point(&bad).is_none(), "tag {tag:#04x} accepted");
+				}
+				assert!(B::parse_point(&g[..49]).is_none());
+				assert!(B::parse_point(&hex::decode(P384_X_EQ_P).unwrap()).is_none());
+				let mut off_curve = g;
+				off_curve[96] ^= 1;
+				assert!(B::parse_point(&off_curve).is_none());
+
+				let (_, seed_t) = ml_kem_1024_p384_expand(&[0x01; 32]);
+				let mut d = B::random_scalar(&seed_t).unwrap();
+				let zero_x = B::parse_point(&hex::decode(P384_ZERO_X).unwrap()).unwrap();
+				let ss = B::dh(&d, &zero_x).unwrap();
+				assert_eq!(*ss, [0u8; P384::SHARED_SECRET_LEN]);
+
+				let g = B::parse_point(&g).unwrap();
+				let before = B::dh(&d, &g).unwrap();
+				d.zeroize();
+				assert_ne!(B::dh(&d, &g).as_deref(), Some(&*before));
+			}
+		};
+	}
+	p384_backend_test!(p384_backend_rust_crypto, RustCryptoP384);
+	#[cfg(feature = "aws-lc")]
+	p384_backend_test!(p384_backend_aws_lc, AwsLcP384);
 }

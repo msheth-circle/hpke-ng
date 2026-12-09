@@ -39,6 +39,7 @@ p521             = { version = "0.14", default-features = false, features = ["ar
 k256             = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh"] }
 primeorder       = { version = "0.14", default-features = false, optional = true }
 ml-kem           = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+aws-lc-rs        = { version = "1.19", default-features = false, features = ["aws-lc-sys"], optional = true }
 x-wing           = { version = "0.1.0", default-features = false, features = ["zeroize"], optional = true }
 
 [features]
@@ -58,6 +59,7 @@ precomputed-tables = [
 	"x25519-dalek/precomputed-tables",
 ]
 pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
+aws-lc  = ["std", "pq", "dep:aws-lc-rs"]
 comparative = ["pq"]
 hazmat-differential  = []
 hazmat-kat-internals = []

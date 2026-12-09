@@ -280,6 +280,13 @@ kat_hpke_pq!(
 	HkdfSha384,
 	Aes256Gcm
 );
+#[cfg(feature = "aws-lc")]
+kat_hpke_pq!(
+	kat_mlkem1024p384_aws_lc_sha384_aes256,
+	MlKem1024P384AwsLc,
+	HkdfSha384,
+	Aes256Gcm
+);
 
 // ---------------------------------------------------------------------------
 // draft-irtf-cfrg-concrete-hybrid-kems-04 Appendix B.3: the MLKEM1024-P384 KEM.
@@ -297,16 +304,26 @@ struct MlKem1024P384Vector {
 
 #[test]
 fn mlkem1024_p384_draft_vectors() {
+	run_mlkem1024_p384_draft_vectors::<MlKem1024P384>();
+}
+
+#[cfg(feature = "aws-lc")]
+#[test]
+fn mlkem1024_p384_aws_lc_draft_vectors() {
+	run_mlkem1024_p384_draft_vectors::<MlKem1024P384AwsLc>();
+}
+
+fn run_mlkem1024_p384_draft_vectors<K: Kem>() {
 	let vectors: Vec<MlKem1024P384Vector> = load("tests/test_vectors_mlkem1024_p384.json");
 	assert!(!vectors.is_empty());
 
 	for (i, v) in vectors.iter().enumerate() {
 		let seed = hex_decode(&v.seed);
 		let mut rng = SeedRng(&seed);
-		let (sk, pk) = MlKem1024P384::generate(&mut rng).expect("generate from seed");
+		let (sk, pk) = K::generate(&mut rng).expect("generate from seed");
 		assert!(rng.0.is_empty(), "generate left randomness unused");
 		assert_eq!(
-			MlKem1024P384::sk_to_bytes(&sk).as_slice(),
+			K::sk_to_bytes(&sk).as_slice(),
 			hex_decode(&v.decapsulation_key).as_slice(),
 			"dk mismatch (vector {i})",
 		);
@@ -318,7 +335,7 @@ fn mlkem1024_p384_draft_vectors() {
 
 		let randomness = hex_decode(&v.randomness);
 		let mut rng = SeedRng(&randomness);
-		let (ss, ct) = MlKem1024P384::encap(&mut rng, &pk).expect("encap");
+		let (ss, ct) = K::encap(&mut rng, &pk).expect("encap");
 		assert!(rng.0.is_empty(), "encap left randomness unused");
 		assert_eq!(
 			ct.as_ref(),
@@ -331,13 +348,10 @@ fn mlkem1024_p384_draft_vectors() {
 			"encap shared secret mismatch (vector {i})",
 		);
 
-		let ct = MlKem1024P384::enc_from_bytes(&hex_decode(&v.ciphertext)).expect("ct bytes");
-		let sk_loaded =
-			MlKem1024P384::sk_from_bytes(&hex_decode(&v.decapsulation_key)).expect("dk bytes");
+		let ct = K::enc_from_bytes(&hex_decode(&v.ciphertext)).expect("ct bytes");
+		let sk_loaded = K::sk_from_bytes(&hex_decode(&v.decapsulation_key)).expect("dk bytes");
 		assert_eq!(
-			MlKem1024P384::decap(&ct, &sk_loaded)
-				.expect("decap")
-				.as_ref(),
+			K::decap(&ct, &sk_loaded).expect("decap").as_ref(),
 			hex_decode(&v.shared_secret).as_slice(),
 			"decap shared secret mismatch (vector {i})",
 		);

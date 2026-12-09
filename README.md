@@ -45,7 +45,7 @@ The design takes one position on each: no provider abstraction, no owned RNG, ty
 - **Structural nonce-reuse prevention.** `Context` is non-cloneable and refuses to encrypt at `seq == u64::MAX`.
 - **`no_std` + `alloc`.** `HpkeError` implements `core::error::Error` regardless; the default `std` feature only forwards `std` to the `subtle` dependency.
 - **Opt-in base-point tables.** The `precomputed-tables` feature (implies `std`) speeds up `generate` and `encap`, not `decap`. Each prime-order curve builds its table on first use (P-256 25 KB, P-384 55 KB, P-521 113 KB, secp256k1 31 KB); X25519 uses a static one. It does not pull in `getrandom`.
-- **One provider stack.** All primitives from RustCrypto-org crates.
+- **One provider stack.** All primitives come from RustCrypto-org crates. The opt-in `aws-lc` feature adds aws-lc-rs P-384 to MLKEM1024-P384 only.
 
 ## Compile-time guarantees
 
@@ -170,6 +170,7 @@ cargo test --features pq                                          # + post-quant
 cargo test --features pq,hazmat-kat-internals                     # + RFC 9180 KAT
 cargo test --features pq,hazmat-kat-internals --test compile_fail # + compile-time invariant tests
 cargo test --features pq,hazmat-differential,hazmat-kat-internals # + differential vs hpke-rs
+cargo test --features aws-lc                                      # + aws-lc-rs P-384 backend
 ```
 
 To regenerate the compile-fail `.stderr` fixtures after an intentional change (e.g. a toolchain bump), run:
