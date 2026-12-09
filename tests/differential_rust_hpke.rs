@@ -2,9 +2,10 @@
 //!
 //! `tests/differential.rs` compares against `hpke-rs`, whose RustCrypto backend
 //! supports only X25519, P-256 and secp256k1. This file covers the KEMs that
-//! had no independent validation at all — P-384, ML-KEM-768, ML-KEM-1024 and
-//! X-Wing — plus X25519 and P-256 as controls proving the harness itself is
-//! sound, and P-521 which previously had KAT coverage but no cross-check.
+//! had no independent validation at all — P-384, ML-KEM-768, ML-KEM-1024,
+//! X-Wing and MLKEM1024-P384 — plus X25519 and P-256 as controls proving the
+//! harness itself is sound, and P-521 which previously had KAT coverage but no
+//! cross-check.
 //!
 //! Unlike the `hpke-rs` harness this needs no `hazmat-` feature: it drives both
 //! libraries entirely through their public APIs. Each suite runs both
@@ -183,8 +184,8 @@ diff_rh!(
 	0x0000_4444
 );
 
-// Post-quantum KEMs: no published RFC 9180 vectors exist, and `hpke-rs`'s
-// RustCrypto backend has no PQ support, so this is their only cross-check.
+// Post-quantum KEMs: `hpke-rs`'s RustCrypto backend has no PQ support, so this
+// is their only cross-implementation check.
 #[cfg(feature = "pq")]
 mod pq {
 	use super::*;
@@ -219,6 +220,60 @@ mod pq {
 		hpke::aead::ChaCha20Poly1305,
 		0x0000_7777
 	);
+	diff_rh!(
+		rh_mlkem1024p384_sha384_aes256,
+		ng::MlKem1024P384,
+		ng::HkdfSha384,
+		ng::Aes256Gcm,
+		hpke::kem::MlKem1024P384,
+		hpke::kdf::HkdfSha384,
+		hpke::aead::AesGcm256,
+		0x0000_8888
+	);
+
+	/// d⁻¹·(0, √b) for the P-384 scalar d of the MLKEM1024-P384 seed
+	/// `[0x01; 32]`, so the shared point has x = 0.
+	const ZERO_X_POINT: &str = "04f3cfc5daff161db218441fa75575812a50eac9852ba6349c3c45a52ebcfc8486\
+		d538b05ac926fe795f956310e5a0eac7cf1959f4f4b328393cc533a95ea23e4938d438d43aa943ab10bc3cb5fc\
+		e858c5063740d507f8d217fdd5fb36743c7037";
+
+	/// `ElementToSharedSecret` has no zero check, unlike DHKEM: a ciphertext
+	/// whose P-384 shared point has x = 0 decapsulates, to the same secret in
+	/// both libraries.
+	#[test]
+	fn rh_mlkem1024p384_zero_x_coordinate() {
+		type RhK = hpke::kem::MlKem1024P384;
+		type NgSuite = ng::Hpke<ng::MlKem1024P384, ng::HkdfSha384, ng::Aes256Gcm>;
+
+		let seed = [0x01u8; 32];
+		let rh_sk = <RhK as RhKem>::PrivateKey::from_bytes(&seed).unwrap();
+		let ng_sk = <ng::MlKem1024P384 as ng::Kem>::sk_from_bytes(&seed).unwrap();
+		let pk = <RhK as RhKem>::sk_to_pk(&rh_sk).to_bytes();
+
+		let mut prng = ChaCha20Rng::seed_from_u64(0x0000_9999);
+		let pq_pk = <ng::MlKem1024 as ng::Kem>::pk_from_bytes(
+			&pk[..<ng::MlKem1024 as ng::Kem>::PUBLIC_KEY_LEN],
+		)
+		.unwrap();
+		let (_, ct_pq) = <ng::MlKem1024 as ng::Kem>::encap(&mut prng, &pq_pk).unwrap();
+		let enc = [ct_pq.as_ref(), &hex::decode(ZERO_X_POINT).unwrap()].concat();
+
+		let ng_enc = <ng::MlKem1024P384 as ng::Kem>::enc_from_bytes(&enc).unwrap();
+		let ng_ctx =
+			NgSuite::setup_receiver_base(&ng_enc, &ng_sk, b"info").expect("hpke-ng rejected x = 0");
+		let rh_enc = <RhK as RhKem>::EncappedKey::from_bytes(&enc).unwrap();
+		let rh_ctx = setup_receiver::<hpke::aead::AesGcm256, hpke::kdf::HkdfSha384, RhK>(
+			&OpModeR::Base,
+			&rh_sk,
+			&rh_enc,
+			b"info",
+		)
+		.expect("rust-hpke rejected x = 0");
+
+		let mut rh_out = [0u8; 32];
+		rh_ctx.export(b"zero-x", &mut rh_out).unwrap();
+		assert_eq!(ng_ctx.export(b"zero-x", 32).unwrap(), rh_out);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -229,12 +284,10 @@ mod pq {
 // fixes it for ML-KEM and the hybrids via
 // `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)`.
 //
-// The PQ rows are the only check that hpke-ng's `LabeledDerive` byte layout
-// (draft-ietf-hpke-hpke §4: `ikm || "HPKE-v1" || suite_id ||
-// lengthPrefixed(label) || I2OSP(L, 2) || context`) is right — no published
-// DeriveKeyPair vectors exist for these KEMs, so agreement with an independent
-// implementation is the available oracle. `tests/kat_xwing.rs` pins the X-Wing
-// primitive itself against the draft's own vectors.
+// The PQ rows check hpke-ng's `LabeledDerive` byte layout (draft-ietf-hpke-hpke
+// §4: `ikm || "HPKE-v1" || suite_id || lengthPrefixed(label) || I2OSP(L, 2) ||
+// context`) against an independent implementation over random IKM;
+// `tests/kat_pq.rs` checks it against the draft vectors.
 // ---------------------------------------------------------------------------
 
 macro_rules! diff_rh_derive_key_pair {
@@ -306,5 +359,11 @@ mod pq_dkp {
 		ng::XWingDraft06,
 		hpke::kem::XWing,
 		0x0011_1111
+	);
+	diff_rh_derive_key_pair!(
+		rh_dkp_mlkem1024p384,
+		ng::MlKem1024P384,
+		hpke::kem::MlKem1024P384,
+		0x0012_2222
 	);
 }

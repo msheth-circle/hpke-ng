@@ -9,7 +9,12 @@ description  = "Clean, fast, RFC 9180 HPKE implementation."
 readme       = "README.md"
 keywords     = ["hpke", "crypto", "rfc9180", "encryption"]
 categories   = ["cryptography", "no-std"]
-exclude      = ["tests/test_vectors.json", "tests/test_vectors_k256.json"]
+exclude      = [
+	"tests/test_vectors.json",
+	"tests/test_vectors_k256.json",
+	"tests/test_vectors_hpke_pq.json",
+	"tests/test_vectors_mlkem1024_p384.json",
+]
 
 [dependencies]
 zeroize          = { version = "1.9",  default-features = false, features = ["derive", "alloc"] }
@@ -17,7 +22,8 @@ subtle           = { version = "2.6",  default-features = false }
 rand_core        = { version = "0.10", default-features = false }
 hkdf             = { version = "0.13", default-features = false }
 sha2             = { version = "0.11", default-features = false }
-shake            = { version = "0.1",  default-features = false, optional = true }
+sha3             = { version = "0.12", default-features = false, features = ["zeroize"], optional = true }
+shake            = { version = "0.1",  default-features = false, features = ["zeroize"], optional = true }
 aead             = { version = "0.6",  default-features = false, features = ["alloc"] }
 aes-gcm          = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
@@ -39,7 +45,7 @@ default = ["std"]
 # aes-gcm and chacha20poly1305 0.11 no longer have `std` features; their
 # error types implement `core::error::Error` unconditionally.
 std     = ["subtle/std"]
-pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake"]
+pq      = ["dep:ml-kem", "dep:x-wing", "dep:shake", "dep:sha3"]
 comparative = ["pq"]
 hazmat-differential  = []
 hazmat-kat-internals = []

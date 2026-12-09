@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **New: `MlKem1024P384` KEM** (`pq` feature): `MLKEM1024-P384` (draft-irtf-cfrg-concrete-hybrid-kems §4.3), HPKE KEM ID `0x0051` (draft-ietf-hpke-pq §4).
+
 ## [0.2.0] - 2026-07-28
 
 - **Breaking: post-quantum `DeriveKeyPair` now follows draft-ietf-hpke-pq.** The PQ KEMs were implementing the superseded draft-connolly conventions: ML-KEM took the IKM verbatim as the 64-byte `(d, z)` seed (and rejected any other length), and X-Wing used a bare `SHAKE256(ikm, 32)`. draft-ietf-hpke-pq §3.2/§4.2 instead derive the seed with `SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", Nsk)` — the one-stage-KDF construction from draft-ietf-hpke-hpke §4, which mixes in `"HPKE-v1"`, the KEM `suite_id`, the length-prefixed label, and `I2OSP(L, 2)`. Consequences: `derive_key_pair` on `MlKem768`, `MlKem1024` and `XWingDraft06` returns **different key pairs than 0.1.x for the same IKM**, and any IKM length is now accepted. Generated and wire-loaded keys are unaffected, as are all wire formats and the key schedule; only IKM-derived keys change. `HpkeError::InvalidKeyMaterial` becomes unreachable as a result, and is removed below.

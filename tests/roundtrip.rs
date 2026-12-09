@@ -208,6 +208,12 @@ mod pq {
 		HkdfSha256,
 		ChaCha20Poly1305
 	);
+	roundtrip_base_sealing!(
+		rt_mlkem1024p384_sha384_aes256_base,
+		MlKem1024P384,
+		HkdfSha384,
+		Aes256Gcm
+	);
 }
 
 // PSK input validation lives in `Psk::new`, so it is structurally unreachable
@@ -375,6 +381,12 @@ mod pq_ext {
 		HkdfSha256,
 		ChaCha20Poly1305
 	);
+	roundtrip_psk_sealing!(
+		rt_mlkem1024p384_sha384_chacha20_psk,
+		MlKem1024P384,
+		HkdfSha384,
+		ChaCha20Poly1305
+	);
 
 	// PQ × AES.
 	roundtrip_base_sealing!(
@@ -420,6 +432,12 @@ mod pq_ext {
 		MlKem1024,
 		HkdfSha384,
 		Aes128Gcm
+	);
+	roundtrip_base_sealing!(
+		rt_mlkem1024p384_sha512_chacha20_base,
+		MlKem1024P384,
+		HkdfSha512,
+		ChaCha20Poly1305
 	);
 }
 
@@ -551,4 +569,9 @@ mod pq_export {
 	roundtrip_export_only_base!(rt_xwing_sha256_export_base, XWingDraft06, HkdfSha256);
 	roundtrip_export_only_psk!(rt_mlkem768_sha256_export_psk, MlKem768, HkdfSha256);
 	roundtrip_export_only_base!(rt_mlkem1024_sha256_export_base, MlKem1024, HkdfSha256);
+	roundtrip_export_only_psk!(
+		rt_mlkem1024p384_sha384_export_psk,
+		MlKem1024P384,
+		HkdfSha384
+	);
 }

@@ -2,6 +2,9 @@
 #
 # Run locally with `cargo deny check`. CI runs the same command on every push.
 
+[graph]
+all-features = true
+
 [advisories]
 version = 2
 yanked = "deny"

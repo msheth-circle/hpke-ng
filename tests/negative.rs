@@ -163,6 +163,12 @@ mod pq_base {
 		HkdfSha256,
 		Aes256Gcm
 	);
+	negative_base!(
+		neg_mlkem1024p384_sha384_aes256_base,
+		MlKem1024P384,
+		HkdfSha384,
+		Aes256Gcm
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +243,91 @@ mod pq_psk {
 		HkdfSha256,
 		ChaCha20Poly1305
 	);
+	negative_psk!(
+		neg_mlkem1024p384_sha384_aes256_psk,
+		MlKem1024P384,
+		HkdfSha384,
+		Aes256Gcm
+	);
+}
+
+// ---------------------------------------------------------------------------
+// MLKEM1024-P384 component encodings: a malformed P-384 point is rejected in
+// the public key and in the encapsulated key, and an ML-KEM-1024 key with a
+// coefficient ≥ q in the public key.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "pq")]
+mod pq_mlkem1024p384 {
+	use super::*;
+
+	/// 97-byte P-384 encodings that are not valid uncompressed points: other
+	/// SEC1 tags, all zeros, and a non-canonical x = p.
+	fn bad_points(valid: &[u8]) -> Vec<Vec<u8>> {
+		let mut bad: Vec<Vec<u8>> = [0x00u8, 0x02, 0x03, 0x06, 0x07]
+			.iter()
+			.map(|&tag| {
+				let mut point = valid.to_vec();
+				point[0] = tag;
+				point
+			})
+			.collect();
+		bad.push(vec![0u8; valid.len()]);
+		bad.push(
+			hex::decode(
+				"04fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff\
+				 0000000000000000ffffffffc306610fb0ae5a159cf45c06069f22a6c5eb3641c602d42dea\
+				 2c4b4f75550793406d80d2b91ad54f9048bd487af1ade1",
+			)
+			.unwrap(),
+		);
+		bad
+	}
+
+	#[test]
+	fn neg_mlkem1024p384_pk_from_bytes() {
+		let mut os_rng = OsRng;
+		let mut rng = UnwrapErr(&mut os_rng);
+		let (_, pk) = MlKem1024P384::generate(&mut rng).unwrap();
+		let (ek_pq, ek_t) = pk.as_ref().split_at(<MlKem1024 as Kem>::PUBLIC_KEY_LEN);
+
+		for point in bad_points(ek_t) {
+			assert_eq!(
+				MlKem1024P384::pk_from_bytes(&[ek_pq, &point].concat()).err(),
+				Some(HpkeError::InvalidPublicKey),
+				"P-384 point {} accepted",
+				hex::encode(&point[..1]),
+			);
+		}
+
+		// First ML-KEM coefficient set to 0xFFF.
+		let mut ek_pq = ek_pq.to_vec();
+		ek_pq[0] = 0xFF;
+		ek_pq[1] |= 0x0F;
+		assert_eq!(
+			MlKem1024P384::pk_from_bytes(&[&ek_pq, ek_t].concat()).err(),
+			Some(HpkeError::InvalidPublicKey),
+		);
+	}
+
+	#[test]
+	fn neg_mlkem1024p384_decap() {
+		let mut os_rng = OsRng;
+		let mut rng = UnwrapErr(&mut os_rng);
+		let (sk, pk) = MlKem1024P384::generate(&mut rng).unwrap();
+		let (_, enc) = MlKem1024P384::encap(&mut rng, &pk).unwrap();
+		let (ct_pq, ct_t) = enc.as_ref().split_at(<MlKem1024 as Kem>::ENCAPPED_KEY_LEN);
+
+		for point in bad_points(ct_t) {
+			let enc = MlKem1024P384::enc_from_bytes(&[ct_pq, &point].concat()).unwrap();
+			assert_eq!(
+				MlKem1024P384::decap(&enc, &sk).err(),
+				Some(HpkeError::InvalidEncappedKey),
+				"P-384 point {} accepted",
+				hex::encode(&point[..1]),
+			);
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

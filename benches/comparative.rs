@@ -8,13 +8,14 @@
 //! ## Coverage
 //!
 //! - **KEM ops** — generate / derive_key_pair / encap / decap, across X25519,
-//!   P-256, K256, X-Wing (draft-06), ML-KEM-768, and ML-KEM-1024. Not every
-//!   library supports every curve or exposes every operation directly; see
-//!   the per-group notes for which rows are present and why.
+//!   P-256, K256, X-Wing (draft-06), ML-KEM-768, ML-KEM-1024, and
+//!   MLKEM1024-P384. Not every library supports every curve or exposes every
+//!   operation directly; see the per-group notes for which rows are present
+//!   and why.
 //! - **Setup paths** — setup_sender across all ciphersuites; setup_receiver
-//!   for x25519/chacha20 and the three PQ suites (X-Wing, ML-KEM-768,
-//!   ML-KEM-1024). PSK mode covered for x25519/chacha20 across all three
-//!   libraries.
+//!   for x25519/chacha20 and the four PQ suites (X-Wing, ML-KEM-768,
+//!   ML-KEM-1024, MLKEM1024-P384). PSK mode covered for x25519/chacha20
+//!   across all three libraries.
 //! - **Single-shot seal/open** — full seal()/open() across a payload-size
 //!   sweep, two AEAD primitives (ChaCha20-Poly1305, AES-128-GCM), both
 //!   directions.
@@ -80,8 +81,11 @@ use hpke_rs_rust_crypto::HpkeRustCrypto;
 use hpke::{
 	Kem as _, OpModeR, OpModeS, PskBundle,
 	aead::{AesGcm128 as RhAes128, AesGcm256 as RhAes256, ChaCha20Poly1305 as RhChaCha20},
-	kdf::HkdfSha256 as RhHkdfSha256,
-	kem::{DhP256HkdfSha256 as RhP256, X25519HkdfSha256 as RhX25519, XWing as RhXWing},
+	kdf::{HkdfSha256 as RhHkdfSha256, HkdfSha384 as RhHkdfSha384},
+	kem::{
+		DhP256HkdfSha256 as RhP256, MlKem1024P384 as RhMlKem1024P384, X25519HkdfSha256 as RhX25519,
+		XWing as RhXWing,
+	},
 };
 
 use rand::{Rng as _, SeedableRng};
@@ -782,6 +786,79 @@ fn bench_kem_mlkem1024(c: &mut Criterion) {
 	g.finish();
 }
 
+// hpke-rs omitted: it has no MLKEM1024-P384. hpke-ng and rust-hpke share KEM ID
+// 0x0051 and interoperate (`tests/differential_rust_hpke.rs`).
+fn bench_kem_mlkem1024p384(c: &mut Criterion) {
+	let mut g = c.benchmark_group("kem/mlkem1024p384");
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+
+	g.bench_function("hpke_ng/generate", |b| {
+		b.iter(|| ng::MlKem1024P384::generate(&mut prng).unwrap())
+	});
+	g.bench_function("rust_hpke/generate", |b| {
+		b.iter(|| RhMlKem1024P384::gen_keypair_with_rng(&mut RhChaCha20Rng(&mut prng)))
+	});
+
+	let ikm = [0x99u8; 32];
+	g.bench_function("hpke_ng/derive_key_pair", |b| {
+		b.iter(|| ng::MlKem1024P384::derive_key_pair(black_box(&ikm)).unwrap())
+	});
+	g.bench_function("rust_hpke/derive_key_pair", |b| {
+		b.iter(|| RhMlKem1024P384::derive_keypair(black_box(&ikm)))
+	});
+
+	{
+		let (_, pk_ng) = ng::MlKem1024P384::generate(&mut prng).unwrap();
+		g.bench_function("hpke_ng/encap", |b| {
+			b.iter(|| ng::MlKem1024P384::encap(&mut prng, black_box(&pk_ng)).unwrap())
+		});
+	}
+	{
+		let (_, pk) = RhMlKem1024P384::gen_keypair_with_rng(&mut RhChaCha20Rng(&mut prng));
+		g.bench_function("rust_hpke/encap_via_setup_sender", |b| {
+			b.iter(|| {
+				hpke::setup_sender_with_rng::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+					&OpModeS::Base,
+					black_box(&pk),
+					b"",
+					&mut RhChaCha20Rng(&mut prng),
+				)
+				.unwrap()
+			})
+		});
+	}
+
+	{
+		let (sk_ng, pk_ng) = ng::MlKem1024P384::generate(&mut prng).unwrap();
+		let (_, enc_ng) = ng::MlKem1024P384::encap(&mut prng, &pk_ng).unwrap();
+		g.bench_function("hpke_ng/decap", |b| {
+			b.iter(|| ng::MlKem1024P384::decap(black_box(&enc_ng), &sk_ng).unwrap())
+		});
+	}
+	{
+		let (sk, pk) = RhMlKem1024P384::gen_keypair_with_rng(&mut RhChaCha20Rng(&mut prng));
+		let (enc, _) = hpke::setup_sender_with_rng::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+			&OpModeS::Base,
+			&pk,
+			b"",
+			&mut RhChaCha20Rng(&mut prng),
+		)
+		.unwrap();
+		g.bench_function("rust_hpke/decap_via_setup_receiver", |b| {
+			b.iter(|| {
+				hpke::setup_receiver::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+					&OpModeR::Base,
+					black_box(&sk),
+					black_box(&enc),
+					b"",
+				)
+				.unwrap()
+			})
+		});
+	}
+	g.finish();
+}
+
 // =============================================================================
 //  Setup paths: setup_sender / setup_receiver across ciphersuites
 // =============================================================================
@@ -1257,6 +1334,56 @@ fn bench_setup_mlkem1024_chacha(c: &mut Criterion) {
 	});
 	// rust-hpke omitted: standalone ML-KEM-1024 is not implemented; rust-hpke only supports
 	// ML-KEM-768-based hybrids (X-Wing and MLKEM768-P256), with no ML-KEM-1024 variant.
+	g.finish();
+}
+
+fn bench_setup_mlkem1024p384_aes256(c: &mut Criterion) {
+	type Suite = ng::Hpke<ng::MlKem1024P384, ng::HkdfSha384, ng::Aes256Gcm>;
+	let mut prng = rand_chacha::ChaCha20Rng::from_seed([0x42u8; 32]);
+	let (sk_ng, pk_ng) = ng::MlKem1024P384::generate(&mut prng).unwrap();
+	let (enc_ng, _ctx_ng) = Suite::setup_sender_base(&mut prng, &pk_ng, b"info").unwrap();
+
+	let (sk_rh, pk_rh) = RhMlKem1024P384::gen_keypair_with_rng(&mut RhChaCha20Rng(&mut prng));
+	let (enc_rh, _) = hpke::setup_sender_with_rng::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+		&OpModeS::Base,
+		&pk_rh,
+		b"info",
+		&mut RhChaCha20Rng(&mut prng),
+	)
+	.unwrap();
+
+	let mut g = c.benchmark_group("mlkem1024p384_aes256/setup_sender_base");
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Suite::setup_sender_base(&mut prng, black_box(&pk_ng), b"info").unwrap())
+	});
+	g.bench_function("rust_hpke", |b| {
+		b.iter(|| {
+			hpke::setup_sender_with_rng::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+				&OpModeS::Base,
+				black_box(&pk_rh),
+				b"info",
+				&mut RhChaCha20Rng(&mut prng),
+			)
+			.unwrap()
+		})
+	});
+	g.finish();
+
+	let mut g = c.benchmark_group("mlkem1024p384_aes256/setup_receiver_base");
+	g.bench_function("hpke_ng", |b| {
+		b.iter(|| Suite::setup_receiver_base(black_box(&enc_ng), &sk_ng, b"info").unwrap())
+	});
+	g.bench_function("rust_hpke", |b| {
+		b.iter(|| {
+			hpke::setup_receiver::<RhAes256, RhHkdfSha384, RhMlKem1024P384>(
+				&OpModeR::Base,
+				black_box(&sk_rh),
+				black_box(&enc_rh),
+				b"info",
+			)
+			.unwrap()
+		})
+	});
 	g.finish();
 }
 
@@ -1828,6 +1955,7 @@ criterion_group! {
 		bench_kem_xwing,
 		bench_kem_mlkem768,
 		bench_kem_mlkem1024,
+		bench_kem_mlkem1024p384,
 		bench_setup_x25519_chacha,
 		bench_setup_x25519_aes128,
 		bench_setup_x25519_aes256,
@@ -1837,6 +1965,7 @@ criterion_group! {
 		bench_setup_xwing_chacha,
 		bench_setup_mlkem768_chacha,
 		bench_setup_mlkem1024_chacha,
+		bench_setup_mlkem1024p384_aes256,
 		bench_seal_x25519_chacha_payload_sweep,
 		bench_seal_x25519_aes128_payload_sweep,
 		bench_open_x25519_chacha_payload_sweep,

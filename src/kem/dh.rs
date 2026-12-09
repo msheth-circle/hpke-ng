@@ -282,16 +282,10 @@ macro_rules! nist_curve {
 
 			fn dh(sk: &Self::PrivateKey, pk: &Self::PublicKey) -> Result<Vec<u8>, HpkeError> {
 				use subtle::ConstantTimeEq;
-				let shared = $cn::ecdh::diffie_hellman(
-					sk.0.to_nonzero_scalar(),
-					pk.pk.as_affine(),
-				);
+				let shared = Self::ecdh(sk, pk);
 				let bytes = shared.raw_secret_bytes();
-				// RFC 9180 §7.1.4: senders and recipients MUST ensure the DH
-				// shared secret is not the point at infinity. For prime-order
-				// curves with validated public keys and non-zero scalars this
-				// cannot occur; the explicit CT check is defense-in-depth and
-				// parity with the X25519/X448 paths.
+				// RFC 9180 §7.1.4: reject an all-zero DH output. On P-256, P-384
+				// and P-521 a validated peer key can still yield x = 0, from (0, √b).
 				let zero = [0u8; $nsk];
 				if bool::from(bytes.as_slice().ct_eq(&zero)) {
 					return Err(HpkeError::EncapError);
@@ -358,6 +352,13 @@ macro_rules! nist_curve {
 
 		#[doc = concat!("Private key wrapper for `", $display, "`; the inner `SecretKey` zeroizes on drop.")]
 		pub struct $sk_wrap($cn::SecretKey);
+
+		impl $marker {
+			/// ECDH x-coordinate, without the DHKEM zero check.
+			pub(crate) fn ecdh(sk: &$sk_wrap, pk: &$pk_wrap) -> $cn::ecdh::SharedSecret {
+				$cn::ecdh::diffie_hellman(sk.0.to_nonzero_scalar(), pk.pk.as_affine())
+			}
+		}
 
 		impl Zeroize for $sk_wrap {
 			fn zeroize(&mut self) {
